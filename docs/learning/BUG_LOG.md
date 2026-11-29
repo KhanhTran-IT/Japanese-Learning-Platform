@@ -3497,3 +3497,31 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 - [`FlashcardDueCardsIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_flashcard/service/FlashcardDueCardsIT.java) xác minh giới hạn batch 20 trên deck 30 thẻ, thứ tự `id ASC`, cô lập theo user và giữ nguyên DTO contract.
 - [`FlashcardPerformanceRegressionTest`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_flashcard/service/FlashcardPerformanceRegressionTest.java) xác nhận không còn gọi `findByDeckId` hay `findByUserIdAndFlashcardIdIn`.
 - Toàn bộ 367 tests trong backend suite đều PASS.
+
+---
+
+### Bug #083: Unbounded Student Dashboard Entity Loading & Java-Side Aggregation (#477)
+
+- **Ngày phát hiện:** 29/11/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟡 Medium (Hiệu năng & khả năng mở rộng: load toàn bộ `CourseEnrollment` + `Course` entity lên JVM Heap và tổng hợp trên Java cho cả overview lẫn danh sách khóa học)
+- **Thành phần ảnh hưởng:**
+  - [`backend/src/main/java/com/japaneselearning/module_user/service/StudentDashboardServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_user/service/StudentDashboardServiceImpl.java)
+  - [`backend/src/main/java/com/japaneselearning/module_enrollment/repository/CourseEnrollmentRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_enrollment/repository/CourseEnrollmentRepository.java)
+  - [`backend/src/main/java/com/japaneselearning/module_learning/repository/LessonProgressRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_learning/repository/LessonProgressRepository.java)
+
+**Mô tả triệu chứng:**
+- `getMyProgressOverview()` và `getMyCourses()` đều gọi `findByUserIdAndStatusIn` kèm `@EntityGraph(attributePaths = {"course"})` không giới hạn số lượng, tải toàn bộ entity về bộ nhớ, duyệt stream trên Java rồi truyền toàn bộ `courseIds` vào `IN (:courseIds)`.
+
+**Nguyên nhân gốc rễ:**
+- Thiếu SQL scalar/interface projection cho thống kê tổng quan và thiếu phân trang/giới hạn cho danh sách khóa học đã ghi danh.
+
+**Cách fix:**
+1. Thêm `getAccessibleEnrollmentOverview` (SQL `COUNT`/`SUM`) và `countCompletedLessonsInAccessibleCourses` (SQL `JOIN CourseEnrollment`) để `getMyProgressOverview()` chạy hoàn toàn bằng SQL aggregation.
+2. Thêm `findAccessibleEnrolledCourses` trả về `Page<EnrolledCourseProjection>` với `ORDER BY e.enrolledAt DESC, e.id DESC`; chỉ fetch progress cho `courseIds` trong trang hiện tại.
+3. Giữ nguyên `GET /api/users/me/courses` nhưng giới hạn tối đa 50 khóa (`DEFAULT_UNPAGINATED_COURSES_LIMIT`) để tương thích ngược, đồng thời bổ sung `GET /api/users/me/courses/paged` và cập nhật [`student.service.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/student.service.js).
+4. Tạo migration [`V22__add_student_dashboard_performance_indexes.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V22__add_student_dashboard_performance_indexes.sql) tối ưu index cho `course_enrollments` và `lesson_progress`.
+
+**Kết quả:**
+- [`StudentDashboardPerformanceAndCorrectnessIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_user/service/StudentDashboardPerformanceAndCorrectnessIT.java) xác minh với 120 accessible + 25 paused/cancelled enrollments: số SQL query là $O(1)$ (`<= 3` cho overview, `<= 5` cho mỗi trang), phân trang không trùng/thiếu và cô lập hoàn toàn theo user.
+- Toàn bộ 372 backend tests và 197 frontend tests đều PASS.

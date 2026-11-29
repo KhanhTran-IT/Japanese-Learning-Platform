@@ -12169,3 +12169,26 @@ flashcards (f) ──LEFT JOIN──► flashcard_progress (fp) ON fp.flashcard_
    - `idx_flashcard_progress_user_card_due (user_id, flashcard_id, next_review_time)` giúp tra cứu cặp `(user_id, flashcard_id)` và kiểm tra `next_review_time` ngay trên index.
 2. **Tiêm `java.time.Clock`**:
    - Thay vì gọi `LocalDateTime.now()` trực tiếp trong business logic, việc tiêm `Clock` (mặc định `Clock.systemUTC()`) giúp unit test truyền `Clock.fixed(...)` để kiểm chứng chính xác mốc thời gian biên (`<=`) mà không phụ thuộc đồng hồ hệ thống.
+
+---
+
+## 254. SQL Projections, Bounded/Paginated Endpoints & Backward-Compatible API Evolution 🟢
+
+### Khái niệm là gì?
+
+Khi một endpoint dashboard phục vụ người dùng có hàng trăm hoặc hàng nghìn bản ghi liên kết (như `CourseEnrollment`), việc tải toàn bộ JPA Entity lên Java Heap để đếm và tính tổng gây tốn bộ nhớ $O(N)$ và phình danh sách `IN (:ids)`. Giải pháp chuẩn gồm 3 lớp:
+
+1. **SQL Interface Projections & Aggregate Queries**:
+   - Thay vì `SELECT e FROM CourseEnrollment e` (tải toàn bộ entity + `@EntityGraph`), chỉ select đúng các cột cần thiết qua Spring Data **Interface Projection** (`EnrolledCourseProjection`), hoặc tính trực tiếp `COUNT(...)` / `SUM(...)` ở DB (`EnrollmentOverviewProjection`).
+   - Thay `WHERE lp.lesson.course.id IN :courseIds` (có thể vượt giới hạn tham số DB khi user có quá nhiều khóa) bằng `JOIN CourseEnrollment e ON e.course.id = lp.lesson.course.id` trực tiếp trong SQL.
+2. **Bounded Unpaginated + Dedicated Paginated Endpoint**:
+   - Để không làm vỡ các client hiện có đang kỳ vọng JSON array (`$.result[0]`), endpoint cũ `GET /api/users/me/courses` vẫn trả về `List<MyCourseRes>` nhưng được **giới hạn cứng** (`PageRequest.of(0, 50)`).
+   - Đồng thời cung cấp endpoint phân trang chuẩn `GET /api/users/me/courses/paged` trả về `PageResponse<MyCourseRes>` với validate biên (`page >= 0`, `1 <= size <= 100`) và sắp xếp xác định (`ORDER BY e.enrolledAt DESC, e.id DESC`).
+3. **Frontend Transparent Adapter**:
+   - Ở tầng service frontend (`StudentService.getMyCourses(params)`), khi không truyền `params` sẽ gọi endpoint cũ; khi truyền `params` sẽ gọi `/paged` và gắn các thuộc tính phân trang (`currentPage`, `totalPages`, `totalElements`, `data`) trực tiếp lên mảng kết quả `[...pageData.data]` để các Vue component cũ vẫn dùng được như một mảng bình thường.
+
+```
+GET /api/users/me/courses        ──► PageRequest.of(0, 50) ──► List<MyCourseRes> (Bounded, Backward-Compatible)
+GET /api/users/me/courses/paged  ──► PageRequest.of(p, s)  ──► PageResponse<MyCourseRes> (Full Pagination)
+GET /api/users/me/progress       ──► 2 SQL Aggregates      ──► O(1) Memory, 0 Entities Loaded
+```

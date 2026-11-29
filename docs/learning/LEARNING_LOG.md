@@ -8236,3 +8236,87 @@ ORDER BY f.id ASC
 - [x] Giữ nguyên hành vi SRS (`fp.id IS NULL OR fp.nextReviewTime <= :currentTime`) và contract `FlashcardRes`
 - [x] Sử dụng `Clock` UTC được tiêm qua constructor để unit test xác định 100%
 - [x] Index hiện có được xác minh qua `INFORMATION_SCHEMA` và `EXPLAIN` plan không quét toàn bảng
+
+---
+
+### 29/11/2026 - Tối ưu hóa Student Dashboard bằng SQL Projections & Bounded/Paginated My Courses (#477)
+
+**Tập trung vào:** Thay thế tổng hợp dữ liệu trên Java trong `StudentDashboardServiceImpl` bằng SQL projections, giữ nguyên `EnrollmentAccessPolicy` & cô lập user, đồng thời giới hạn/phân trang `My Courses` mà không làm vỡ các client hiện có.
+
+---
+
+### 1. Những gì đã học
+
+- **Loại bỏ tổng hợp dữ liệu trên Java (Java-Side Aggregation) trong `getMyProgressOverview()`**:
+  - Trước đây, service tải toàn bộ `CourseEnrollment` kèm `@EntityGraph(attributePaths = {"course"})`, duyệt stream để đếm `size()`, cộng `course.getTotalLessons()`, rồi truyền toàn bộ `courseIds` vào `IN (:courseIds)` cho `LessonProgressRepository`.
+  - Hiện tại thay bằng 2 truy vấn scalar SQL thuần:
+    - [`CourseEnrollmentRepository.getAccessibleEnrollmentOverview`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_enrollment/repository/CourseEnrollmentRepository.java#L54-L66): Trả về `EnrollmentOverviewProjection` (`COUNT(e.id)` và `COALESCE(SUM(COALESCE(c.totalLessons, 0)), 0L)`).
+    - [`LessonProgressRepository.countCompletedLessonsInAccessibleCourses`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_learning/repository/LessonProgressRepository.java#L75-L84): Join trực tiếp `CourseEnrollment` theo `userId` và `EnrollmentAccessPolicy.ACCESSIBLE_STATUSES`, không cần danh sách `IN (:courseIds)`.
+- **Phân trang bằng Interface Projection & Bounded Endpoint không vỡ Client**:
+  - Tạo [`EnrolledCourseProjection`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_enrollment/repository/CourseEnrollmentRepository.java#L29-L51) (`findAccessibleEnrolledCourses`) sắp xếp xác định `ORDER BY e.enrolledAt DESC, e.id DESC` kèm `countQuery` tách riêng.
+  - Chỉ truy vấn `countCompletedLessonsByCourseForUser` và `findLatestProgressForEachCourseByUserId` cho các `courseId` thuộc trang hiện tại (tối đa 100).
+  - Giữ nguyên `GET /api/users/me/courses` trả về `ApiResponse<List<MyCourseRes>>` nhưng giới hạn cứng tối đa 50 khóa (`DEFAULT_UNPAGINATED_COURSES_LIMIT = 50`), đồng thời mở thêm `GET /api/users/me/courses/paged` trả về `PageResponse<MyCourseRes>` (`page >= 0`, `1 <= size <= 100`).
+  - Frontend [`StudentService.getMyCourses(params)`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/student.service.js#L16-L48) giữ nguyên hành vi cũ khi không truyền `params`, và tự động gọi `/users/me/courses/paged` + adapt `PageResponse` về mảng khi truyền `params`.
+- **Index tối ưu hóa qua Flyway V22**:
+  - [`V22__add_student_dashboard_performance_indexes.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V22__add_student_dashboard_performance_indexes.sql) tạo `idx_enrollment_user_status_enrolled`, `idx_progress_user_completed_lesson`, và `idx_progress_user_lesson_updated`.
+
+---
+
+### 2. Code pattern hay
+
+```java
+// CourseEnrollmentRepository.java - Interface Projection + tách countQuery
+@Query(
+    value = "SELECT c.id as courseId, c.title as courseName, c.slug as slug, " +
+            "c.thumbnailUrl as thumbnailUrl, c.totalLessons as totalLessons, e.enrolledAt as enrolledAt " +
+            "FROM CourseEnrollment e " +
+            "JOIN e.course c " +
+            "WHERE e.user.id = :userId AND e.status IN :statuses " +
+            "ORDER BY e.enrolledAt DESC, e.id DESC",
+    countQuery = "SELECT COUNT(e.id) FROM CourseEnrollment e " +
+                 "WHERE e.user.id = :userId AND e.status IN :statuses"
+)
+Page<EnrolledCourseProjection> findAccessibleEnrolledCourses(
+        @Param("userId") Long userId,
+        @Param("statuses") Collection<EnrollmentStatus> statuses,
+        Pageable pageable);
+```
+
+```java
+// LessonProgressRepository.java - Đếm bài học hoàn thành qua JOIN thay cho IN (:courseIds)
+@Query("SELECT COUNT(lp.id) " +
+       "FROM LessonProgress lp " +
+       "JOIN CourseEnrollment e ON e.course.id = lp.lesson.course.id " +
+       "WHERE lp.user.id = :userId " +
+       "  AND lp.isCompleted = true " +
+       "  AND e.user.id = :userId " +
+       "  AND e.status IN :statuses")
+long countCompletedLessonsInAccessibleCourses(
+        @Param("userId") Long userId,
+        @Param("statuses") Collection<EnrollmentStatus> statuses);
+```
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- **Mã nguồn cập nhật / tạo mới**:
+  - [`CourseEnrollmentRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_enrollment/repository/CourseEnrollmentRepository.java), [`LessonProgressRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_learning/repository/LessonProgressRepository.java)
+  - [`StudentDashboardService.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_user/service/StudentDashboardService.java), [`StudentDashboardServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_user/service/StudentDashboardServiceImpl.java), [`UserController.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_user/controller/UserController.java)
+  - [`V22__add_student_dashboard_performance_indexes.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V22__add_student_dashboard_performance_indexes.sql)
+  - [`student.service.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/student.service.js) & [`student.service.spec.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/student.service.spec.js)
+  - [`StudentDashboardServiceImplTest.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_user/service/StudentDashboardServiceImplTest.java), [`StudentDashboardIT.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_user/controller/StudentDashboardIT.java), [`StudentDashboardPerformanceAndCorrectnessIT.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_user/service/StudentDashboardPerformanceAndCorrectnessIT.java)
+- **Kết quả kiểm thử**:
+  - Targeted backend tests (bao gồm tập dữ liệu lớn 120 accessible + 25 paused/cancelled enrollments, đếm Hibernate `Statistics` $O(1)$ queries): **44/44 passed**.
+  - Full backend test suite: **372/372 passed** (`BUILD SUCCESS`).
+  - Full frontend test suite: **31/31 test files, 197/197 passed**.
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Toàn bộ tổng hợp `getMyProgressOverview()` chạy bằng SQL scalar projection, không load entity
+- [x] `getMyCourses(Pageable)` chỉ fetch progress cho `courseIds` thuộc trang hiện tại
+- [x] `GET /api/users/me/courses` được giới hạn (max 50) nhưng giữ nguyên mảng JSON `List<MyCourseRes>` để không vỡ client cũ
+- [x] `GET /api/users/me/courses/paged` hỗ trợ phân trang đầy đủ với sắp xếp xác định `enrolledAt DESC, id DESC`
+- [x] Giữ nguyên `EnrollmentAccessPolicy.ACCESSIBLE_STATUSES` và cô lập dữ liệu giữa các user
