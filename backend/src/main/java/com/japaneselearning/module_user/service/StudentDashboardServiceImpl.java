@@ -2,8 +2,7 @@ package com.japaneselearning.module_user.service;
 
 import com.japaneselearning.common.exception.AppException;
 import com.japaneselearning.common.exception.ErrorCode;
-import com.japaneselearning.module_course.entity.Course;
-import com.japaneselearning.module_enrollment.entity.CourseEnrollment;
+import com.japaneselearning.common.response.PageResponse;
 import com.japaneselearning.module_enrollment.policy.EnrollmentAccessPolicy;
 import com.japaneselearning.module_enrollment.repository.CourseEnrollmentRepository;
 import com.japaneselearning.module_learning.dto.MyCourseRes;
@@ -12,6 +11,9 @@ import com.japaneselearning.module_learning.repository.LessonProgressRepository;
 import com.japaneselearning.module_user.entity.User;
 import com.japaneselearning.module_user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,6 +25,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class StudentDashboardServiceImpl implements StudentDashboardService {
+
+    static final int DEFAULT_UNPAGINATED_COURSES_LIMIT = 50;
+    static final int MAX_PAGE_SIZE = 100;
 
     private final UserRepository userRepository;
     private final CourseEnrollmentRepository enrollmentRepository;
@@ -37,98 +42,147 @@ public class StudentDashboardServiceImpl implements StudentDashboardService {
     @Override
     @Transactional(readOnly = true)
     public List<MyCourseRes> getMyCourses() {
-        User user = getCurrentUser();
-        List<CourseEnrollment> enrollments = enrollmentRepository.findByUserIdAndStatusIn(
-                user.getId(), EnrollmentAccessPolicy.ACCESSIBLE_STATUSES);
+        return getMyCourses(PageRequest.of(0, DEFAULT_UNPAGINATED_COURSES_LIMIT)).getData();
+    }
 
-        if (enrollments.isEmpty()) {
-            return List.of();
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<MyCourseRes> getMyCourses(Pageable pageable) {
+        if (pageable == null) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Pageable must not be null");
+        }
+        if (pageable.getPageNumber() < 0) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Page index must not be less than zero");
+        }
+        if (pageable.getPageSize() <= 0) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Page size must not be less than one");
+        }
+        if (pageable.getPageSize() > MAX_PAGE_SIZE) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Page size must not be greater than " + MAX_PAGE_SIZE);
         }
 
-        List<Long> courseIds = enrollments.stream().map(e -> e.getCourse().getId()).collect(Collectors.toList());
+        User user = getCurrentUser();
+        Page<CourseEnrollmentRepository.EnrolledCourseProjection> enrollmentPage =
+                enrollmentRepository.findAccessibleEnrolledCourses(
+                        user.getId(),
+                        EnrollmentAccessPolicy.ACCESSIBLE_STATUSES,
+                        pageable);
 
-        // Fetch completed counts per course in one query
-        List<LessonProgressRepository.CourseProgressCount> counts = progressRepository.countCompletedLessonsByCourseForUser(user.getId(), courseIds);
-        Map<Long, Integer> completedCountMap = counts.stream()
+        if (enrollmentPage.isEmpty()) {
+            return PageResponse.<MyCourseRes>builder()
+                    .currentPage(enrollmentPage.getNumber())
+                    .pageSize(enrollmentPage.getSize())
+                    .totalPages(enrollmentPage.getTotalPages())
+                    .totalElements(enrollmentPage.getTotalElements())
+                    .data(List.of())
+                    .build();
+        }
+
+        List<Long> courseIds = enrollmentPage.getContent().stream()
+                .map(CourseEnrollmentRepository.EnrolledCourseProjection::getCourseId)
+                .toList();
+
+        // Fetch completed counts per course for this bounded page only
+        Map<Long, Integer> completedCountMap = progressRepository
+                .countCompletedLessonsByCourseForUser(user.getId(), courseIds)
+                .stream()
                 .collect(Collectors.toMap(
                         LessonProgressRepository.CourseProgressCount::getCourseId,
-                        c -> c.getCompletedCount() != null ? c.getCompletedCount().intValue() : 0
+                        c -> c.getCompletedCount() != null ? c.getCompletedCount().intValue() : 0,
+                        Integer::sum
                 ));
 
-        // Fetch latest progress per course in one query
-        List<LessonProgressRepository.CourseLatestProgress> latests = progressRepository.findLatestProgressForEachCourseByUserId(user.getId(), courseIds);
-        Map<Long, LessonProgressRepository.CourseLatestProgress> latestProgressMap = latests.stream()
-                .collect(Collectors.toMap(LessonProgressRepository.CourseLatestProgress::getCourseId, p -> p, (p1, p2) -> p1)); // in case of duplicates
+        // Fetch latest progress per course for this bounded page only
+        Map<Long, LessonProgressRepository.CourseLatestProgress> latestProgressMap = progressRepository
+                .findLatestProgressForEachCourseByUserId(user.getId(), courseIds)
+                .stream()
+                .collect(Collectors.toMap(
+                        LessonProgressRepository.CourseLatestProgress::getCourseId,
+                        p -> p,
+                        (p1, p2) -> p1
+                ));
 
-        return enrollments.stream().map(enrollment -> {
-            Course course = enrollment.getCourse();
-            
-            int totalLessons = course.getTotalLessons() != null ? course.getTotalLessons() : 0;
-            int completedLessons = completedCountMap.getOrDefault(course.getId(), 0);
-            
-            double progressPercent = 0.0;
-            if (totalLessons > 0) {
-                progressPercent = ((double) completedLessons / totalLessons) * 100;
-                // Round to 1 decimal place
-                progressPercent = Math.round(progressPercent * 10.0) / 10.0;
-            }
+        List<MyCourseRes> data = enrollmentPage.getContent().stream()
+                .map(projection -> mapToMyCourseRes(projection, completedCountMap, latestProgressMap))
+                .toList();
 
-            LessonProgressRepository.CourseLatestProgress lastProgress = latestProgressMap.get(course.getId());
+        return PageResponse.<MyCourseRes>builder()
+                .currentPage(enrollmentPage.getNumber())
+                .pageSize(enrollmentPage.getSize())
+                .totalPages(enrollmentPage.getTotalPages())
+                .totalElements(enrollmentPage.getTotalElements())
+                .data(data)
+                .build();
+    }
 
-            Long lastLessonId = lastProgress != null ? lastProgress.getLessonId() : null;
-            String lastLessonName = lastProgress != null ? lastProgress.getLessonName() : null;
-            String lastLessonSlug = lastProgress != null ? lastProgress.getLessonSlug() : null;
+    private MyCourseRes mapToMyCourseRes(
+            CourseEnrollmentRepository.EnrolledCourseProjection projection,
+            Map<Long, Integer> completedCountMap,
+            Map<Long, LessonProgressRepository.CourseLatestProgress> latestProgressMap) {
 
-            return MyCourseRes.builder()
-                    .courseId(course.getId())
-                    .courseName(course.getTitle())
-                    .slug(course.getSlug())
-                    .thumbnailUrl(course.getThumbnailUrl())
-                    .progressPercent(progressPercent)
-                    .completedLessons(completedLessons)
-                    .totalLessons(totalLessons)
-                    .lastLessonId(lastLessonId)
-                    .lastLessonName(lastLessonName)
-                    .lastLessonSlug(lastLessonSlug)
-                    .enrolledAt(enrollment.getEnrolledAt())
-                    .build();
-        }).collect(Collectors.toList());
+        int totalLessons = projection.getTotalLessons() != null ? projection.getTotalLessons() : 0;
+        int completedLessons = completedCountMap.getOrDefault(projection.getCourseId(), 0);
+
+        double progressPercent = 0.0;
+        if (totalLessons > 0) {
+            progressPercent = ((double) completedLessons / totalLessons) * 100.0;
+            progressPercent = Math.round(progressPercent * 10.0) / 10.0;
+        }
+
+        LessonProgressRepository.CourseLatestProgress lastProgress = latestProgressMap.get(projection.getCourseId());
+
+        return MyCourseRes.builder()
+                .courseId(projection.getCourseId())
+                .courseName(projection.getCourseName())
+                .slug(projection.getSlug())
+                .thumbnailUrl(projection.getThumbnailUrl())
+                .progressPercent(progressPercent)
+                .completedLessons(completedLessons)
+                .totalLessons(totalLessons)
+                .lastLessonId(lastProgress != null ? lastProgress.getLessonId() : null)
+                .lastLessonName(lastProgress != null ? lastProgress.getLessonName() : null)
+                .lastLessonSlug(lastProgress != null ? lastProgress.getLessonSlug() : null)
+                .enrolledAt(projection.getEnrolledAt())
+                .build();
     }
 
     @Override
     @Transactional(readOnly = true)
     public MyProgressOverviewRes getMyProgressOverview() {
         User user = getCurrentUser();
-        
-        List<CourseEnrollment> enrollments = enrollmentRepository.findByUserIdAndStatusIn(
-                user.getId(), EnrollmentAccessPolicy.ACCESSIBLE_STATUSES);
-        long totalEnrolledCourses = enrollments.size();
-        
-        if (enrollments.isEmpty()) {
+
+        CourseEnrollmentRepository.EnrollmentOverviewProjection overview =
+                enrollmentRepository.getAccessibleEnrollmentOverview(
+                        user.getId(), EnrollmentAccessPolicy.ACCESSIBLE_STATUSES);
+
+        long totalEnrolledCourses = overview != null && overview.getTotalEnrolledCourses() != null
+                ? overview.getTotalEnrolledCourses()
+                : 0L;
+
+        if (totalEnrolledCourses == 0L) {
             return MyProgressOverviewRes.builder()
                     .totalEnrolledCourses(0L)
                     .totalCompletedLessons(0L)
                     .overallProgressPercent(0.0)
                     .build();
         }
-        
-        List<Long> courseIds = enrollments.stream().map(e -> e.getCourse().getId()).collect(Collectors.toList());
-        int totalCompletedLessons = progressRepository.countByUserIdAndLessonCourseIdInAndIsCompletedTrue(user.getId(), courseIds);
-        
+
+        long totalCompletedLessons = progressRepository.countCompletedLessonsInAccessibleCourses(
+                user.getId(), EnrollmentAccessPolicy.ACCESSIBLE_STATUSES);
+
+        long globalTotalLessons = overview.getTotalCourseLessons() != null
+                ? overview.getTotalCourseLessons()
+                : 0L;
+
         double overallProgressPercent = 0.0;
-        
-        int globalTotalLessons = enrollments.stream()
-                .mapToInt(e -> e.getCourse().getTotalLessons() != null ? e.getCourse().getTotalLessons() : 0)
-                .sum();
-                
-        if (globalTotalLessons > 0) {
-            overallProgressPercent = ((double) totalCompletedLessons / globalTotalLessons) * 100;
+        if (globalTotalLessons > 0L) {
+            overallProgressPercent = ((double) totalCompletedLessons / globalTotalLessons) * 100.0;
             overallProgressPercent = Math.round(overallProgressPercent * 10.0) / 10.0;
         }
 
         return MyProgressOverviewRes.builder()
                 .totalEnrolledCourses(totalEnrolledCourses)
-                .totalCompletedLessons((long) totalCompletedLessons)
+                .totalCompletedLessons(totalCompletedLessons)
                 .overallProgressPercent(overallProgressPercent)
                 .build();
     }

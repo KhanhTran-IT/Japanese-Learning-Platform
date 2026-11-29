@@ -53,9 +53,28 @@ public class UserController {
 
     @GetMapping("/me/courses")
     @PreAuthorize("hasRole('STUDENT')")
-    @Operation(summary = "Get my enrolled courses", description = "Returns a list of courses the current student has enrolled in along with progress.")
+    @Operation(summary = "Get my enrolled courses", description = "Returns a bounded list of courses the current student has enrolled in along with progress.")
     public ApiResponse<List<MyCourseRes>> getMyCourses() {
         return ApiResponse.success("Lấy danh sách khóa học thành công", studentDashboardService.getMyCourses());
+    }
+
+    @GetMapping("/me/courses/paged")
+    @PreAuthorize("hasRole('STUDENT')")
+    @Operation(summary = "Get my enrolled courses (paginated)", description = "Returns a paginated list of courses the current student has enrolled in along with progress.")
+    public ApiResponse<PageResponse<MyCourseRes>> getMyCoursesPaged(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        if (page < 0) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Page index must not be less than zero");
+        }
+        if (size <= 0) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Page size must not be less than one");
+        }
+        if (size > 100) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Page size must not be greater than 100");
+        }
+        return ApiResponse.success("Lấy danh sách khóa học thành công",
+                studentDashboardService.getMyCourses(PageRequest.of(page, size)));
     }
 
     @GetMapping("/me/progress")

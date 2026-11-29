@@ -33,6 +33,31 @@ describe('StudentService', () => {
     expect(res).toEqual(mockRes)
   })
 
+  it('getMyCourses with pagination params calls GET /users/me/courses/paged with bounded params and adapts PageResponse', async () => {
+    const rawPageResponse = {
+      currentPage: 0,
+      pageSize: 100,
+      totalPages: 2,
+      totalElements: 150,
+      data: [{ courseId: 101, courseName: 'N5 Master' }]
+    }
+    const mockRes = { data: { code: 1000, result: rawPageResponse } }
+    api.get.mockResolvedValue(mockRes)
+
+    const res = await StudentService.getMyCourses({ page: -3, size: 500 })
+
+    expect(api.get).toHaveBeenCalledWith('/users/me/courses/paged', {
+      params: { page: 0, size: 100 }
+    })
+    expect(Array.isArray(res.data.result)).toBe(true)
+    expect(res.data.result.length).toBe(1)
+    expect(res.data.result.currentPage).toBe(0)
+    expect(res.data.result.pageSize).toBe(100)
+    expect(res.data.result.totalPages).toBe(2)
+    expect(res.data.result.totalElements).toBe(150)
+    expect(res.data.result[0].courseId).toBe(101)
+  })
+
   it('getMyActivities calls GET /users/me/activities and adapts PageResponse result', async () => {
     const rawPageResponse = {
       currentPage: 0,
