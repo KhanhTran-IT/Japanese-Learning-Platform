@@ -7125,3 +7125,36 @@ Trả lời:
 Trả lời:
 - Gọi trực tiếp `LocalDateTime.now(...)` làm logic phụ thuộc vào đồng hồ hệ thống thực tế, khiến unit test khó kiểm tra chính xác các trường hợp biên như `nextReviewTime == currentUtc` (phải được tính là đến hạn `<=`) hoặc `nextReviewTime == currentUtc + 1s` (chưa đến hạn).
 - Khi tiêm `Clock` qua constructor (mặc định `Clock.systemUTC()` trong production), unit test có thể truyền `Clock.fixed(...)` để kiểm soát tuyệt đối mốc thời gian mà không cần `Thread.sleep` hay mock static.
+
+---
+
+## Student Dashboard Optimization & Backward-Compatible Pagination
+
+#### Câu 1: Tại sao việc truyền `List<Long> courseIds` vào `IN (:courseIds)` trong `getMyProgressOverview()` lại có rủi ro khi user ghi danh nhiều khóa học?
+
+Trả lời:
+- **Giới hạn tham số và hiệu năng query plan**: Khi user có hàng trăm/nghìn enrollment, câu SQL với `IN (?, ?, ..., ?)` rất dài khiến DB khó tái sử dụng execution plan cache và có thể chạm giới hạn số bind parameters ở một số hệ quản trị CSDL.
+- **Lãng phí bộ nhớ trước đó**: Để có được `courseIds`, ứng dụng phải tải toàn bộ `CourseEnrollment` và `Course` entity lên JVM Heap chỉ để gọi `getId()` và `getTotalLessons()`.
+- **Giải pháp**: Dùng SQL scalar projection `COUNT(e.id)` + `SUM(c.totalLessons)` trên `CourseEnrollment`, và `JOIN CourseEnrollment e ON e.course.id = lp.lesson.course.id` trong `LessonProgressRepository` để lọc trực tiếp theo `e.user.id = :userId AND e.status IN :statuses` mà không cần danh sách `IN`.
+
+#### Câu 2: Làm thế nào để giới hạn/phân trang API `My Courses` mà không làm vỡ các client hiện tại?
+
+Trả lời:
+- Nếu đổi thẳng kiểu trả về của `GET /api/users/me/courses` từ JSON array (`List<MyCourseRes>`) sang object `PageResponse`, các client cũ hoặc integration test đọc `$.result[0]` sẽ bị lỗi ngay lập tức.
+- Cách tiếp cận an toàn (backward-compatible):
+  1. Giữ nguyên `GET /api/users/me/courses` trả về `List<MyCourseRes>`, nhưng bên trong service chỉ lấy tối đa 50 bản ghi đầu tiên (`PageRequest.of(0, 50)`) bằng SQL projection để bảo vệ bộ nhớ/DB.
+  2. Mở endpoint `GET /api/users/me/courses/paged` trả về `PageResponse<MyCourseRes>` cho nhu cầu phân trang đầy đủ (`page >= 0`, `1 <= size <= 100`).
+  3. Ở frontend [`StudentService.getMyCourses(params)`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/student.service.js#L16-L48), dùng Adapter pattern để gắn metadata phân trang lên mảng trả về khi gọi `/paged`.
+
+#### Câu 3: Tại sao cần tách `countQuery` và thêm tie-breaker `e.id DESC` trong `findAccessibleEnrolledCourses`?
+
+Trả lời:
+- **Tách `countQuery`**: Trong câu query chính ta `JOIN e.course c` để lấy thông tin khóa học (`title`, `slug`, `thumbnailUrl`), nhưng với câu đếm tổng số bản ghi (`COUNT(e.id)`), vì `course_id` là `NOT NULL` nên `countQuery` không cần `JOIN courses`, giúp DB thực hiện `COUNT` nhanh hơn trên index của `course_enrollments`.
+- **Tie-breaker `e.id DESC`**: Nhiều enrollment có thể có cùng giá trị `enrolledAt` (đặc biệt khi import hàng loạt hoặc trong test). Nếu chỉ `ORDER BY e.enrolledAt DESC`, thứ tự giữa các trang có thể bị xáo trộn (pagination jitter) dẫn đến trùng hoặc sót khóa học khi chuyển trang. Thêm `e.id DESC` đảm bảo thứ tự xác định 100%.
+
+#### Câu 4: Làm thế nào để kiểm chứng tự động rằng dashboard thực sự chạy $O(1)$ câu SQL khi dữ liệu lớn?
+
+Trả lời:
+- Trong [`StudentDashboardPerformanceAndCorrectnessIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_user/service/StudentDashboardPerformanceAndCorrectnessIT.java), ta bật `spring.jpa.properties.hibernate.generate_statistics=true`, tạo 120 accessible enrollments + 25 paused/cancelled enrollments + dữ liệu của user khác, sau đó dùng Hibernate `Statistics.getPrepareStatementCount()` để assert:
+  - `getMyProgressOverview()` thực thi `<= 3` câu SQL.
+  - `getMyCourses()` và mỗi trang của `getMyCourses(Pageable)` thực thi `<= 5` câu SQL, đồng thời duyệt qua toàn bộ các trang để kiểm tra không có `courseId` nào bị trùng hoặc thiếu.
