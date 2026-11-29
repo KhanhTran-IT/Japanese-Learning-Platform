@@ -14,11 +14,39 @@ export const StudentService = {
   },
 
   /**
-   * GET /api/users/me/courses
-   * Trả về danh sách khóa học đã ghi danh kèm tiến độ từng khóa
+   * GET /api/users/me/courses (unpaginated, bounded) or GET /api/users/me/courses/paged (paginated)
+   * Trả về danh sách khóa học đã ghi danh kèm tiến độ từng khóa.
+   * Khi truyền params ({ page, size }), tự động gọi endpoint phân trang và adapt PageResponse
+   * để giữ tương thích ngược với các component hiện tại dùng mảng.
+   * @param {Object} [params] - { page: 0, size: 20 }
    */
-  getMyCourses() {
-    return api.get('/users/me/courses')
+  async getMyCourses(params) {
+    if (params === undefined) {
+      return api.get('/users/me/courses')
+    }
+
+    const safePage = (typeof params.page === 'number' && Number.isInteger(params.page) && params.page >= 0)
+      ? params.page
+      : 0
+    const safeSize = (typeof params.size === 'number' && Number.isInteger(params.size) && params.size > 0)
+      ? Math.min(params.size, 100)
+      : 20
+
+    const response = await api.get('/users/me/courses/paged', {
+      params: { page: safePage, size: safeSize }
+    })
+
+    if (response?.data?.result && !Array.isArray(response.data.result) && Array.isArray(response.data.result.data)) {
+      const pageData = response.data.result
+      const items = [...pageData.data]
+      items.currentPage = pageData.currentPage
+      items.pageSize = pageData.pageSize
+      items.totalPages = pageData.totalPages
+      items.totalElements = pageData.totalElements
+      items.data = pageData.data
+      response.data.result = items
+    }
+    return response
   },
 
   /**

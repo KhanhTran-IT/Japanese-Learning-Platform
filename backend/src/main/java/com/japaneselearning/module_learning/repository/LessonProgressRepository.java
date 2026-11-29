@@ -1,10 +1,12 @@
 package com.japaneselearning.module_learning.repository;
 
+import com.japaneselearning.module_enrollment.enums.EnrollmentStatus;
 import com.japaneselearning.module_learning.entity.LessonProgress;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.Optional;
 import java.util.List;
 
@@ -69,4 +71,15 @@ public interface LessonProgressRepository extends JpaRepository<LessonProgress, 
            "   )" +
            ")")
     List<CourseLatestProgress> findLatestProgressForEachCourseByUserId(@Param("userId") Long userId, @Param("courseIds") List<Long> courseIds);
+
+    @Query("SELECT COUNT(lp.id) " +
+           "FROM LessonProgress lp " +
+           "JOIN CourseEnrollment e ON e.course.id = lp.lesson.course.id " +
+           "WHERE lp.user.id = :userId " +
+           "  AND lp.isCompleted = true " +
+           "  AND e.user.id = :userId " +
+           "  AND e.status IN :statuses")
+    long countCompletedLessonsInAccessibleCourses(
+            @Param("userId") Long userId,
+            @Param("statuses") Collection<EnrollmentStatus> statuses);
 }
