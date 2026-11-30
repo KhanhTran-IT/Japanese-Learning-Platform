@@ -3525,3 +3525,29 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 **Kết quả:**
 - [`StudentDashboardPerformanceAndCorrectnessIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_user/service/StudentDashboardPerformanceAndCorrectnessIT.java) xác minh với 120 accessible + 25 paused/cancelled enrollments: số SQL query là $O(1)$ (`<= 3` cho overview, `<= 5` cho mỗi trang), phân trang không trùng/thiếu và cô lập hoàn toàn theo user.
 - Toàn bộ 372 backend tests và 197 frontend tests đều PASS.
+
+---
+
+### Bug #084: Full Table Scan from Leading-Wildcard LIKE in Public Course Search (#480)
+
+- **Ngày phát hiện:** 30/11/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟡 Medium (Hiệu năng: `LOWER(...) LIKE '%keyword%'` trên các cột `LONGTEXT` của `courses` và `lessons` gây full table scan và bỏ qua index)
+- **Thành phần ảnh hưởng:**
+  - [`backend/src/main/java/com/japaneselearning/module_course/repository/CourseRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseRepository.java)
+  - [`backend/src/main/java/com/japaneselearning/module_course/service/CoursePublicServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/service/CoursePublicServiceImpl.java)
+
+**Mô tả triệu chứng:**
+- Mọi request tới `GET /api/v1/courses` (kể cả khi chỉ duyệt danh mục không có `keyword` hay lọc theo `level`/`courseType`) đều đi qua một câu JPQL `SELECT DISTINCT c` có chứa `LOWER(...) LIKE '%...%'` và `EXISTS (SELECT 1 FROM Lesson ...)`, không tận dụng được B-Tree hay Full-Text index và thiếu tie-breaker `id DESC` khi phân trang.
+
+**Nguyên nhân gốc rễ:**
+- Thiếu B-Tree composite indexes và `FULLTEXT` index cho `courses`/`lessons`, đồng thời gộp chung luồng duyệt danh mục với luồng tìm kiếm từ khóa.
+
+**Cách fix:**
+1. Tạo migration [`V23__add_course_public_search_indexes.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V23__add_course_public_search_indexes.sql) bổ sung B-Tree indexes (`idx_courses_status_level_type_id`, `idx_courses_status_type_id`, `idx_lessons_course_status`) và MariaDB `FULLTEXT` indexes (`ft_courses_search`, `ft_lessons_search`).
+2. Tách `CourseRepository.findPublishedCourses` (B-Tree thuần) khi `keyword == null`, và thêm [`CourseSearchQueryHelper`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseSearchQueryHelper.java) + [`CourseRepositoryImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseRepositoryImpl.java) dùng `MATCH ... AGAINST(... IN BOOLEAN MODE)` trên MariaDB kết hợp fallback an toàn cho token ngắn (`N5`) và CJK (`日本語`, `文法`).
+3. Cập nhật [`CoursePublicServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/service/CoursePublicServiceImpl.java) định tuyến MariaDB vs H2, giới hạn `pageSize <= 100` và luôn chèn tie-breaker `id DESC`.
+
+**Kết quả:**
+- [`CourseSearchMariaDbIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/CourseSearchMariaDbIT.java) xác minh trên MariaDB 10.11: `EXPLAIN` dùng `ft_courses_search` / `ft_lessons_search` (`type = fulltext`) và B-Tree index (`type != ALL`), bảo toàn `PUBLISHED`, tìm kiếm đa ngôn ngữ và phân trang xác định.
+- Toàn bộ 379 backend unit tests + 33 targeted course search tests đều PASS.
