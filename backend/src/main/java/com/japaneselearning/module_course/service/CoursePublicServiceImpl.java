@@ -17,7 +17,9 @@ import com.japaneselearning.module_course.entity.CourseSection;
 import com.japaneselearning.module_course.entity.Lesson;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,9 +29,12 @@ import com.japaneselearning.module_enrollment.repository.CourseEnrollmentReposit
 import com.japaneselearning.module_learning.repository.LessonProgressRepository;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import javax.sql.DataSource;
+import java.sql.Connection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -44,6 +49,9 @@ public class CoursePublicServiceImpl implements CoursePublicService {
     private final UserRepository userRepository;
     private final CourseEnrollmentRepository enrollmentRepository;
     private final LessonProgressRepository progressRepository;
+    private final DataSource dataSource;
+
+    private volatile Boolean mariaDbDetected;
 
     @Override
     @Transactional(readOnly = true)
@@ -61,13 +69,30 @@ public class CoursePublicServiceImpl implements CoursePublicService {
 
         String searchKeyword = (keyword != null && !keyword.trim().isEmpty()) ? keyword.trim() : null;
         List<CourseLevel> levelsForQuery = parsedLevels.isEmpty() ? List.of(CourseLevel.values()) : parsedLevels;
+        Pageable deterministicPageable = withDeterministicSort(pageable);
 
-        Page<Course> courses = courseRepository.searchPublishedCourses(
-                levelsForQuery,
-                parsedLevels.isEmpty(),
-                parsedCourseType,
-                searchKeyword,
-                pageable);
+        Page<Course> courses;
+        if (searchKeyword == null) {
+            courses = courseRepository.findPublishedCourses(
+                    levelsForQuery,
+                    parsedLevels.isEmpty(),
+                    parsedCourseType,
+                    deterministicPageable);
+        } else if (isMariaDb()) {
+            courses = courseRepository.searchPublishedCoursesMariaDb(
+                    levelsForQuery,
+                    parsedLevels.isEmpty(),
+                    parsedCourseType,
+                    searchKeyword,
+                    deterministicPageable);
+        } else {
+            courses = courseRepository.searchPublishedCourses(
+                    levelsForQuery,
+                    parsedLevels.isEmpty(),
+                    parsedCourseType,
+                    searchKeyword,
+                    deterministicPageable);
+        }
 
         return courses.map(course -> CoursePublicRes.builder()
                 .id(course.getId())
@@ -105,6 +130,42 @@ public class CoursePublicServiceImpl implements CoursePublicService {
                 })
                 .distinct()
                 .toList();
+    }
+
+    private Pageable withDeterministicSort(Pageable pageable) {
+        if (pageable == null || pageable.isUnpaged()) {
+            return PageRequest.of(0, 10, Sort.by(Sort.Order.desc("id")));
+        }
+
+        int boundedSize = Math.min(Math.max(pageable.getPageSize(), 1), 100);
+        Sort sort = pageable.getSort();
+        if (sort.isUnsorted()) {
+            sort = Sort.by(Sort.Order.desc("id"));
+        } else if (sort.getOrderFor("id") == null) {
+            sort = sort.and(Sort.by(Sort.Order.desc("id")));
+        }
+        return PageRequest.of(pageable.getPageNumber(), boundedSize, sort);
+    }
+
+    private boolean isMariaDb() {
+        Boolean cached = mariaDbDetected;
+        if (cached != null) {
+            return cached;
+        }
+        boolean detected = false;
+        if (dataSource != null) {
+            try (Connection conn = dataSource.getConnection()) {
+                String productName = conn.getMetaData().getDatabaseProductName();
+                if (productName != null) {
+                    String lower = productName.toLowerCase(Locale.ROOT);
+                    detected = lower.contains("mariadb") || lower.contains("mysql");
+                }
+            } catch (Exception ignored) {
+                detected = false;
+            }
+        }
+        mariaDbDetected = detected;
+        return detected;
     }
 
     @Override

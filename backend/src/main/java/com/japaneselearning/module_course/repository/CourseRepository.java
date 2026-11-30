@@ -17,7 +17,7 @@ import java.util.List;
 import java.util.Optional;
 
 @Repository
-public interface CourseRepository extends JpaRepository<Course, Long> {
+public interface CourseRepository extends JpaRepository<Course, Long>, CourseRepositoryCustom {
     Optional<Course> findBySlug(String slug);
     boolean existsBySlug(String slug);
 
@@ -36,6 +36,18 @@ public interface CourseRepository extends JpaRepository<Course, Long> {
 
     @EntityGraph(attributePaths = {"teacher"})
     Page<Course> findByStatusAndLevel(CourseStatus status, CourseLevel level, Pageable pageable);
+
+    @EntityGraph(attributePaths = {"teacher"})
+    @Query(value = "SELECT c FROM Course c WHERE c.status = 'PUBLISHED' " +
+           "AND (:levelsEmpty = true OR c.level IN :levels) " +
+           "AND (:courseType IS NULL OR c.courseType = :courseType)",
+           countQuery = "SELECT COUNT(c) FROM Course c WHERE c.status = 'PUBLISHED' " +
+           "AND (:levelsEmpty = true OR c.level IN :levels) " +
+           "AND (:courseType IS NULL OR c.courseType = :courseType)")
+    Page<Course> findPublishedCourses(@Param("levels") List<CourseLevel> levels,
+                                      @Param("levelsEmpty") boolean levelsEmpty,
+                                      @Param("courseType") CourseType courseType,
+                                      Pageable pageable);
 
     @EntityGraph(attributePaths = {"teacher"})
     @Query(value = "SELECT DISTINCT c FROM Course c WHERE c.status = 'PUBLISHED' " +
