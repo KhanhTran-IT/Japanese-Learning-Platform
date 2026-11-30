@@ -7158,3 +7158,34 @@ Trả lời:
 - Trong [`StudentDashboardPerformanceAndCorrectnessIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_user/service/StudentDashboardPerformanceAndCorrectnessIT.java), ta bật `spring.jpa.properties.hibernate.generate_statistics=true`, tạo 120 accessible enrollments + 25 paused/cancelled enrollments + dữ liệu của user khác, sau đó dùng Hibernate `Statistics.getPrepareStatementCount()` để assert:
   - `getMyProgressOverview()` thực thi `<= 3` câu SQL.
   - `getMyCourses()` và mỗi trang của `getMyCourses(Pageable)` thực thi `<= 5` câu SQL, đồng thời duyệt qua toàn bộ các trang để kiểm tra không có `courseId` nào bị trùng hoặc thiếu.
+
+---
+
+## Public Course Search Optimization (MariaDB FULLTEXT & Multilingual)
+
+#### Câu 1: Tại sao `LOWER(col) LIKE LOWER(CONCAT('%', :keyword, '%'))` lại chậm và không tận dụng được B-Tree index?
+
+Trả lời:
+- **Leading wildcard (`%keyword%`)**: B-Tree index lưu trữ theo thứ tự từ điển từ trái sang phải; chỉ `LIKE 'prefix%'` mới dùng được index range scan, còn `%keyword%` buộc engine phải duyệt toàn bộ các dòng.
+- **Function wrapper (`LOWER(col)`)**: Bọc cột trong hàm `LOWER(...)` làm vô hiệu hóa index trên cột đó (non-sargable predicate) và tốn CPU chuyển đổi chuỗi trên từng dòng (đặc biệt nặng với cột `LONGTEXT` như `courses.description` và `lessons.content`).
+- **Giải pháp**: Dùng B-Tree composite index cho luồng duyệt catalog (`keyword == null`) và dùng MariaDB `FULLTEXT` index (`MATCH ... AGAINST`) cho luồng tìm kiếm từ khóa.
+
+#### Câu 2: Tại sao không thể chỉ dùng thuần `MATCH ... AGAINST` trên MariaDB 10.11 cho nền tảng học tiếng Nhật?
+
+Trả lời:
+- **Hai giới hạn kỹ thuật của MariaDB 10.11 InnoDB FULLTEXT**:
+  1. `innodb_ft_min_token_size` mặc định là `3`: mọi từ khóa ngắn như `"N5"`, `"N4"`, `"N3"` bị bỏ qua khỏi `FULLTEXT` index và trả về 0 kết quả.
+  2. Tiếng Nhật (Kanji/Hiragana/Katakana) viết liền không có khoảng trắng và MariaDB 10.11 không tích hợp sẵn `ngram` parser như MySQL, nên một cụm như `"日本語能力試験N5・文法"` bị coi là một token khổng lồ, tìm `"文法"` bằng `MATCH ... AGAINST` sẽ không khớp.
+- **Giải pháp Hybrid ([`CourseSearchQueryHelper`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseSearchQueryHelper.java))**: Dùng `MATCH ... AGAINST` cho các từ Latin/tiếng Việt `>= 3` ký tự (kèm sanitize toán tử boolean), còn token ngắn/CJK dùng điều kiện `LIKE` (không bọc `LOWER` vì `utf8mb4_unicode_ci` đã case-insensitive) trên tập ứng viên đã được thu hẹp.
+
+#### Câu 3: Lưu ý gì khi dùng `MATCH ... AGAINST('+word1* +word2*' IN BOOLEAN MODE)` trên cả bảng `courses` và bảng `lessons`?
+
+Trả lời:
+- Toán tử `+` trong Boolean Mode yêu cầu **tất cả** các từ phải cùng xuất hiện trong **cùng một bản ghi** được đánh index (`courses` hoặc `lessons`).
+- Vì `ft_courses_search` đánh trên `(title, short_description, description)` của `courses`, nếu người dùng tìm từ nằm trong bài học (`lessons.title` / `lessons.content`), điều kiện `OR EXISTS (SELECT 1 FROM lessons l WHERE l.course_id = c.id AND l.status = 'PUBLISHED' AND MATCH(l.title, l.content) AGAINST(...))` sẽ giúp tìm ra khóa học chứa bài học đó mà vẫn giữ chặt ranh giới `l.status = 'PUBLISHED'`.
+
+#### Câu 4: Tại sao `CourseRepositoryImpl` dùng phân trang 2 pha (Two-Phase ID Pagination) thay vì dùng thẳng `@Query(nativeQuery = true)` trả về `Page<Course>`?
+
+Trả lời:
+- Khi có `Sort` động từ API (ví dụ `sort=totalStudents,desc`), Spring Data JPA với `nativeQuery = true` truyền thẳng tên thuộc tính Java (`totalStudents`) vào SQL, gây lỗi `Unknown column 'totalStudents'` trên MariaDB.
+- Bằng cách viết custom repository qua `EntityManager`: Phase 1 map `Sort` theo whitelist (`totalStudents -> c.total_students`) kèm tie-breaker `c.id DESC` để lấy `List<Long> orderedIds` đúng trang; Phase 2 `JOIN FETCH c.teacher WHERE c.id IN :ids` và xếp lại theo `orderedIds`, vừa an toàn SQL injection, vừa tránh N+1 query cho `teacher` và không bị Hibernate phân trang trên RAM.

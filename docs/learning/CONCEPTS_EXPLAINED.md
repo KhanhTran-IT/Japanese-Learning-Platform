@@ -12192,3 +12192,24 @@ GET /api/users/me/courses        ──► PageRequest.of(0, 50) ──► List<
 GET /api/users/me/courses/paged  ──► PageRequest.of(p, s)  ──► PageResponse<MyCourseRes> (Full Pagination)
 GET /api/users/me/progress       ──► 2 SQL Aggregates      ──► O(1) Memory, 0 Entities Loaded
 ```
+
+---
+
+## 255. MariaDB FULLTEXT Search, CJK/Short-Token Limitations & Two-Phase ID Pagination 🟢
+
+### Khái niệm là gì?
+
+Khi tối ưu tìm kiếm văn bản trên **MariaDB 10.11** (thay cho `LOWER(col) LIKE '%keyword%'` vốn luôn gây full table scan), cần kết hợp 3 kỹ thuật:
+
+1. **InnoDB `FULLTEXT` Index (`MATCH ... AGAINST IN BOOLEAN MODE`)**:
+   - Đánh `FULLTEXT INDEX` trên tập cột văn bản (`courses(title, short_description, description)` và `lessons(title, content)`).
+   - Khi truy vấn `+grammar*`, MariaDB sử dụng inverted index (`EXPLAIN` cho `type = fulltext`, `key = ft_courses_search`) thay vì quét từng dòng `LONGTEXT`.
+2. **Xử lý giới hạn InnoDB Token Size & Ngôn ngữ CJK**:
+   - InnoDB có `innodb_ft_min_token_size = 3` (từ < 3 ký tự như `"N5"`, `"N4"` bị bỏ qua khỏi chỉ mục).
+   - Tiếng Nhật (Kanji/Hiragana/Katakana) không có dấu cách giữa các từ, trong khi MariaDB 10.11 không có `ngram` parser tích hợp.
+   - **Hybrid Tokenization (`CourseSearchQueryHelper`)**:
+     - Tách riêng token Latin/tiếng Việt `>= 3` ký tự đưa vào `MATCH ... AGAINST` (lọc nhanh bằng `FULLTEXT` index trước), đồng thời loại bỏ ký tự toán tử boolean (`+ - @ < > ( ) ~ * "`) để tránh lỗi cú pháp `1064`.
+     - Các token ngắn (`N5`) hoặc chứa CJK (`文法`, `漢字`) được đánh giá như điều kiện bổ sung trên tập kết quả đã được `FULLTEXT` hoặc B-Tree index (`status`, `level`, `course_type`) thu hẹp.
+3. **Two-Phase ID Pagination cho `JOIN FETCH` + Native `FULLTEXT`**:
+   - Phase 1: Chạy native SQL lấy `COUNT(*)` và danh sách `c.id` đã sắp xếp (`ORDER BY ..., c.id DESC LIMIT :size OFFSET :offset`).
+   - Phase 2: Hydrate `SELECT c FROM Course c JOIN FETCH c.teacher WHERE c.id IN :ids` rồi sắp xếp lại theo thứ tự ID ở Phase 1, tránh cảnh báo Hibernate in-memory pagination (`HHH90003004`) và lỗi map tên thuộc tính camelCase sang cột SQL.

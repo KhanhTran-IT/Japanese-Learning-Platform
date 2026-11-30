@@ -8320,3 +8320,69 @@ long countCompletedLessonsInAccessibleCourses(
 - [x] `GET /api/users/me/courses` được giới hạn (max 50) nhưng giữ nguyên mảng JSON `List<MyCourseRes>` để không vỡ client cũ
 - [x] `GET /api/users/me/courses/paged` hỗ trợ phân trang đầy đủ với sắp xếp xác định `enrolledAt DESC, id DESC`
 - [x] Giữ nguyên `EnrollmentAccessPolicy.ACCESSIBLE_STATUSES` và cô lập dữ liệu giữa các user
+
+---
+
+### 30/11/2026 - Tối ưu hóa Tìm kiếm Khóa học Công khai với MariaDB FULLTEXT, B-Tree Indexes & Multilingual Support (#480)
+
+**Tập trung vào:** Loại bỏ quét toàn bảng do `LOWER(...) LIKE '%keyword%'` trong `CourseRepository.searchPublishedCourses` bằng chiến lược kết hợp MariaDB InnoDB `FULLTEXT` index, B-Tree composite indexes cho catalog browsing, hỗ trợ đa ngôn ngữ (Anh / Việt / Nhật CJK / token ngắn `N5`), phân trang xác định và kiểm chứng `EXPLAIN` trên MariaDB 10.11.
+
+---
+
+### 1. Những gì đã học
+
+- **Hạn chế của Leading-Wildcard `LIKE '%...%'` + `LOWER(...)`**:
+  - Câu JPQL cũ dùng `LOWER(c.title) LIKE LOWER(CONCAT('%', :keyword, '%'))` trên nhiều cột (`title`, `short_description`, `description` `LONGTEXT`) và subquery `lessons` (`title`, `content` `LONGTEXT`), khiến MariaDB không thể dùng index mà phải quét toàn bảng (`type = ALL`).
+- **Tách luồng Catalog Browsing (`keyword == null`) khỏi Keyword Search**:
+  - Thêm [`CourseRepository.findPublishedCourses`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseRepository.java#L40-L50) không có `LIKE`, không có `DISTINCT`, không có subquery `lessons`, đi thẳng qua B-Tree composite indexes từ [`V23__add_course_public_search_indexes.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V23__add_course_public_search_indexes.sql).
+- **Bẫy thực tế của MariaDB 10.11 InnoDB `FULLTEXT` với tiếng Nhật & token ngắn (`N5`)**:
+  - `innodb_ft_min_token_size` mặc định là **3** (nên `"N5"`, `"N4"`, `"文法"` bị bỏ qua nếu chỉ dùng `MATCH ... AGAINST`).
+  - Tiếng Nhật viết liền không có khoảng trắng và MariaDB 10.11 không có parser `ngram` tích hợp như MySQL.
+  - **Giải pháp [`CourseSearchQueryHelper`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseSearchQueryHelper.java)**: Tách từ khóa thành các token `>= 3` ký tự Latin/tiếng Việt (chuyển thành `+token*` cho `MATCH(...) AGAINST(... IN BOOLEAN MODE)` trên `ft_courses_search` / `ft_lessons_search`) và giữ các token ngắn/CJK làm fallback filter trên tập ứng viên đã thu hẹp, bỏ `LOWER(...)` vì collation `utf8mb4_unicode_ci` đã không phân biệt hoa/thường.
+- **Two-Phase ID Pagination & Deterministic Sort**:
+  - [`CourseRepositoryImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseRepositoryImpl.java) đếm `COUNT(*)`, lấy trang `c.id` với whitelist map sort camelCase -> snake_case và luôn thêm tie-breaker `c.id DESC`, sau đó hydrate `Course` + `JOIN FETCH c.teacher` theo đúng thứ tự ID.
+
+---
+
+### 2. Code pattern hay
+
+```sql
+-- V23__add_course_public_search_indexes.sql
+CREATE INDEX idx_courses_status_level_type_id ON courses(status, level, course_type, id DESC);
+CREATE INDEX idx_courses_status_type_id ON courses(status, course_type, id DESC);
+CREATE INDEX idx_lessons_course_status ON lessons(course_id, status);
+CREATE FULLTEXT INDEX ft_courses_search ON courses(title, short_description, description);
+CREATE FULLTEXT INDEX ft_lessons_search ON lessons(title, content);
+```
+
+```java
+// CourseSearchQueryHelper.java - Kết hợp FULLTEXT (>=3 chars) + fallback CJK/short token
+CourseSearchQueryHelper.ParsedSearch parsed = CourseSearchQueryHelper.parse("+Japanese (N5) @kanji!");
+// parsed.booleanFullTextQuery() -> "+Japanese* +kanji*"
+// parsed.fallbackTerms()        -> ["N5"]
+```
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- **Mã nguồn & Migration**:
+  - [`V23__add_course_public_search_indexes.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V23__add_course_public_search_indexes.sql)
+  - [`CourseSearchQueryHelper.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseSearchQueryHelper.java), [`CourseRepositoryCustom.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseRepositoryCustom.java), [`CourseRepositoryImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseRepositoryImpl.java)
+  - [`CourseRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseRepository.java), [`CoursePublicServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/service/CoursePublicServiceImpl.java)
+  - [`CourseSearchMariaDbIT.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/CourseSearchMariaDbIT.java), [`CourseSearchIndexH2IT.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/CourseSearchIndexH2IT.java), [`CourseSearchQueryHelperTest.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_course/repository/CourseSearchQueryHelperTest.java), [`CoursePublicServiceImplTest.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_course/service/CoursePublicServiceImplTest.java)
+  - [`.github/workflows/ci.yml`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/.github/workflows/ci.yml): Chạy `CourseSearchMariaDbIT` cùng `RealMariaDbIntegrationIT` trên MariaDB 10.11 trong CI.
+- **Kết quả kiểm thử**:
+  - Targeted tests (`CourseSearchQueryHelperTest`, `CoursePublicServiceImplTest`, `CourseSearchIndexH2IT`, `CourseRepositoryTest`, `CoursePublicControllerIT`): **33/33 passed**.
+  - Full backend test suite (`mvn -f backend/pom.xml test`): **379/379 passed** (`BUILD SUCCESS`).
+  - CI `mariadb-integration` (`RealMariaDbIntegrationIT` + `CourseSearchMariaDbIT` trên MariaDB 10.11): kiểm chứng `EXPLAIN` (`type = fulltext`, `key = ft_courses_search`/`ft_lessons_search`), publication boundary, đa ngôn ngữ Anh/Việt/Nhật/`N5` và phân trang xác định.
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Catalog browsing (`keyword == null`) dùng B-Tree index thuần, không `LIKE`, không `DISTINCT`
+- [x] Từ khóa >= 3 ký tự dùng MariaDB `FULLTEXT` index (`MATCH ... AGAINST IN BOOLEAN MODE`) trên `ft_courses_search` & `ft_lessons_search`
+- [x] Token ngắn (`N5`..`N1`) và ký tự CJK (`日本語`, `文法`) vẫn tìm kiếm chính xác nhờ hybrid fallback
+- [x] Bảo toàn ranh giới `status = 'PUBLISHED'` cho cả `courses` và `lessons`
+- [x] Phân trang có tie-breaker `id DESC` và giới hạn `pageSize <= 100`
