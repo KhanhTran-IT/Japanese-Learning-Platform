@@ -102,12 +102,12 @@ public class CourseSearchMariaDbIT {
                     "SELECT id FROM course_sections WHERE course_id = ? LIMIT 1", Long.class, n5CourseId);
 
             jdbcTemplate.update(
-                    "INSERT INTO lessons (course_id, section_id, title, slug, content, sort_order, status) " +
-                    "VALUES (?, ?, 'Katakana Pronunciation Drill', ?, 'Katakana loanword practice', 1, 'PUBLISHED')",
+                    "INSERT INTO lessons (course_id, section_id, title, slug, content, sort_order, is_preview, status) " +
+                    "VALUES (?, ?, 'Katakana Pronunciation Drill', ?, 'Katakana loanword practice', 1, false, 'PUBLISHED')",
                     n5CourseId, n5SectionId, "katakana-drill-" + tag);
             jdbcTemplate.update(
-                    "INSERT INTO lessons (course_id, section_id, title, slug, content, sort_order, status) " +
-                    "VALUES (?, ?, 'Unpublished Secret Lesson', ?, 'xyzzyhiddenword', 2, 'DRAFT')",
+                    "INSERT INTO lessons (course_id, section_id, title, slug, content, sort_order, is_preview, status) " +
+                    "VALUES (?, ?, 'Unpublished Secret Lesson', ?, 'xyzzyhiddenword', 2, false, 'DRAFT')",
                     n5CourseId, n5SectionId, "secret-lesson-" + tag);
 
             // 1. Verify MariaDB EXPLAIN query plans use B-Tree and FULLTEXT indexes
