@@ -103,8 +103,8 @@ public class CourseSearchMariaDbIT {
 
             jdbcTemplate.update(
                     "INSERT INTO lessons (course_id, section_id, title, slug, content, sort_order, is_preview, status) " +
-                    "VALUES (?, ?, 'Katakana Pronunciation Drill', ?, 'Katakana loanword practice', 1, false, 'PUBLISHED')",
-                    n5CourseId, n5SectionId, "katakana-drill-" + tag);
+                    "VALUES (?, ?, 'Katakana Pronunciation Drill', ?, ?, 1, false, 'PUBLISHED')",
+                    n5CourseId, n5SectionId, "katakana-drill-" + tag, "Katakana loanword practice " + tag);
             jdbcTemplate.update(
                     "INSERT INTO lessons (course_id, section_id, title, slug, content, sort_order, is_preview, status) " +
                     "VALUES (?, ?, 'Unpublished Secret Lesson', ?, 'xyzzyhiddenword', 2, false, 'DRAFT')",
