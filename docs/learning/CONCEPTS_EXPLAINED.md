@@ -12213,3 +12213,28 @@ Khi tối ưu tìm kiếm văn bản trên **MariaDB 10.11** (thay cho `LOWER(co
 3. **Two-Phase ID Pagination cho `JOIN FETCH` + Native `FULLTEXT`**:
    - Phase 1: Chạy native SQL lấy `COUNT(*)` và danh sách `c.id` đã sắp xếp (`ORDER BY ..., c.id DESC LIMIT :size OFFSET :offset`).
    - Phase 2: Hydrate `SELECT c FROM Course c JOIN FETCH c.teacher WHERE c.id IN :ids` rồi sắp xếp lại theo thứ tự ID ở Phase 1, tránh cảnh báo Hibernate in-memory pagination (`HHH90003004`) và lỗi map tên thuộc tính camelCase sang cột SQL.
+
+---
+
+## 256. Durable Audit Outbox, Action Criticality Classification & Graceful Async Shutdown 🟢
+
+### Khái niệm là gì?
+
+Trong hệ thống ghi nhận Audit Trail bất biến (append-only), việc bọc toàn bộ `save()` trong `try { ... } catch (Exception e) { log.error(...); }` giúp luồng nghiệp vụ không bị lỗi khi log phụ gặp sự cố, nhưng lại gây rủi ro **mất dấu vết âm thầm (silent loss)** đối với các hành động bảo mật/tài chính quan trọng (như `PAYMENT_COMPLETED`, `USER_LOCK`, `USER_ROLE_UPDATE`).
+
+Kiến trúc gia cố gồm 4 trụ cột:
+1. **Action Criticality Classification**: Phân biệt rõ sự kiện **Critical** (bắt buộc phải bền vững) và **Non-Critical** (best-effort async).
+2. **Append-Only Preservation via Separate `audit_outbox`**: Không thêm trạng thái mutable vào bảng `audit_logs`; thay vào đó dùng bảng `audit_outbox` riêng để lưu các sự kiện ghi lỗi (sau khi đã **redact** qua `AuditDataRedactor`) trong transaction `REQUIRES_NEW`.
+3. **Exponential Backoff & Dead-Letter Queue (DLQ)**: Worker `@Scheduled` định kỳ phục hồi bản ghi `PENDING` vào `audit_logs` với timestamp gốc (`eventCreatedAt`), tăng dần thời gian chờ khi lỗi (`5s -> 10s -> 20s...`) và chuyển `DEAD_LETTER` sau `maxRetries` kèm alert/metric.
+4. **Graceful Async Shutdown & Context Propagation**: Cấu hình `waitForTasksToCompleteOnShutdown = true` (`awaitTerminationSeconds = 30`) và `TaskDecorator` sao chép `MDC` + `SecurityContext` sang worker thread.
+
+```
+AuditServiceImpl.persistEvent()
+   ├── 1. Redact metadata & errorMessage
+   ├── 2. Save to append-only audit_logs
+   │      └── [OK] ──► metric(persisted)
+   └── 3. [FAIL] ──► Enqueue to audit_outbox (REQUIRES_NEW)
+          ├── [OK]   ──► Scheduled Retry (Exponential Backoff) ──► audit_logs / DEAD_LETTER
+          └── [FAIL] ──► critical? ──► [YES] throw AuditPersistenceException
+                                   ──► [NO]  suppress + metric(suppressed)
+```
