@@ -7189,3 +7189,32 @@ Trả lời:
 Trả lời:
 - Khi có `Sort` động từ API (ví dụ `sort=totalStudents,desc`), Spring Data JPA với `nativeQuery = true` truyền thẳng tên thuộc tính Java (`totalStudents`) vào SQL, gây lỗi `Unknown column 'totalStudents'` trên MariaDB.
 - Bằng cách viết custom repository qua `EntityManager`: Phase 1 map `Sort` theo whitelist (`totalStudents -> c.total_students`) kèm tie-breaker `c.id DESC` để lấy `List<Long> orderedIds` đúng trang; Phase 2 `JOIN FETCH c.teacher WHERE c.id IN :ids` và xếp lại theo `orderedIds`, vừa an toàn SQL injection, vừa tránh N+1 query cho `teacher` và không bị Hibernate phân trang trên RAM.
+
+---
+
+## Audit Event Durability & Transactional Outbox
+
+#### Câu 1: Tại sao không thêm cột `status` / `retry_count` trực tiếp vào bảng `audit_logs` mà phải tách riêng bảng `audit_outbox`?
+
+Trả lời:
+- Bảng `audit_logs` được thiết kế **append-only & immutable** (`@Immutable`, `AuditLogRepository` chặn toàn bộ `delete*()`, không có setter) để đảm bảo tính toàn vẹn pháp lý/bảo mật (audit trail không thể bị sửa đổi sau khi ghi).
+- Nếu trộn trạng thái retry (`PENDING`, `RETRYING`, `PROCESSED`) vào `audit_logs`, bảng này buộc phải cho phép `UPDATE`/`DELETE`, phá vỡ cam kết bất biến.
+- Tách riêng [`audit_outbox`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditOutbox.java) giúp giữ `audit_logs` bất biến 100%, đồng thời outbox có thể tự do cập nhật `retry_count`, `next_retry_at`, `DEAD_LETTER` và dọn bản ghi `PROCESSED` sau 30 ngày.
+
+#### Câu 2: Điều gì xảy ra nếu một action `critical` (ví dụ `PAYMENT_COMPLETED`) gặp lỗi khi ghi `audit_logs`?
+
+Trả lời:
+- **Bước 1 (Outbox Fallback)**: `AuditServiceImpl` ghi nhận metric `app.audit.persistence.failures(critical=true)` và đẩy bản ghi (đã được redact qua `AuditDataRedactor`) vào `audit_outbox` trong transaction `REQUIRES_NEW`. Sau đó `AuditOutboxService` sẽ tự động retry với exponential backoff để đưa vào `audit_logs`.
+- **Bước 2 (Ngăn mất âm thầm nếu cả outbox lỗi)**: Nếu cả `audit_logs` lẫn `audit_outbox` đều thất bại, hệ thống tăng metric `app.audit.events.lost(critical=true)` và ném [`AuditPersistenceException`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditPersistenceException.java) thay vì nuốt lỗi, đảm bảo không có sự kiện bảo mật/tài chính quan trọng nào bị mất trong im lặng.
+
+#### Câu 3: Tại sao cần `TaskDecorator` và `waitForTasksToCompleteOnShutdown` trong `AuditAsyncConfig`?
+
+Trả lời:
+- **`TaskDecorator` ([`AuditAsyncConfig`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditAsyncConfig.java))**: Khi dùng `@Async`, Spring chạy tác vụ trên thread pool `audit-exec-*`, nơi `MDC` (`correlationId`, `clientIp`) và `SecurityContext` mặc định bị trống. `TaskDecorator` sao chép hai context này từ caller thread sang worker thread và khôi phục/clear ở khối `finally` để tránh rò rỉ context giữa các tác vụ tái sử dụng thread.
+- **`waitForTasksToCompleteOnShutdown(true)` + `awaitTerminationSeconds(30)`**: Khi deploy hoặc restart server (`SIGTERM`), thread pool sẽ ngừng nhận task mới nhưng chờ tối đa 30 giây để các audit event đang nằm trong hàng đợi (tối đa 500 task) được lưu xong trước khi JVM tắt.
+
+#### Câu 4: Các metrics audit cần tuân thủ nguyên tắc gì để không làm quá tải Prometheus?
+
+Trả lời:
+- Tuyệt đối tuân thủ **low-cardinality tags**: chỉ gắn nhãn có tập giá trị nhỏ cố định như `critical=true|false`, `result=persisted|outbox_enqueued|suppressed|lost`, `status=pending|dead_letter`.
+- Không bao giờ đưa `actorId`, `actorEmail`, `targetId`, `correlationId` hay `action` (nếu mở rộng nhiều) làm label khi không cần thiết để tránh cardinality explosion.

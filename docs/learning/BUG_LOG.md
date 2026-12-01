@@ -3551,3 +3551,31 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 **Kết quả:**
 - [`CourseSearchMariaDbIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/CourseSearchMariaDbIT.java) xác minh trên MariaDB 10.11: `EXPLAIN` dùng `ft_courses_search` / `ft_lessons_search` (`type = fulltext`) và B-Tree index (`type != ALL`), bảo toàn `PUBLISHED`, tìm kiếm đa ngôn ngữ và phân trang xác định.
 - Toàn bộ 379 backend unit tests + 33 targeted course search tests đều PASS.
+
+---
+
+### Bug #085: Silent Loss of Critical Audit Events on DB Failure & Unbounded Async Shutdown (#485)
+
+- **Ngày phát hiện:** 01/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🔴 Critical (Rủi ro mất dấu vết audit bảo mật/tài chính khi DB lỗi tạm thời hoặc khi restart server)
+- **Thành phần ảnh hưởng:**
+  - [`backend/src/main/java/com/japaneselearning/common/audit/AuditServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditServiceImpl.java)
+  - [`backend/src/main/java/com/japaneselearning/common/audit/AuditAsyncConfig.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditAsyncConfig.java)
+  - [`backend/src/main/java/com/japaneselearning/common/audit/AuditAction.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditAction.java)
+
+**Mô tả triệu chứng:**
+1. `AuditServiceImpl.persistEvent` nuốt mọi ngoại lệ (`catch (Exception e) { log.error(...); }`), khiến cả các hành động critical (`PAYMENT_COMPLETED`, `USER_LOCK`, `USER_ROLE_UPDATE`) bị mất vĩnh viễn nếu DB gặp lỗi tạm thời, không có retry hay metric cảnh báo.
+2. `AuditAsyncConfig` không bật `waitForTasksToCompleteOnShutdown` và không truyền `MDC`/`SecurityContext` sang thread `audit-exec-*`.
+
+**Nguyên nhân gốc rễ:**
+- Thiếu phân loại mức độ critical của `AuditAction`, thiếu bảng `audit_outbox` dự phòng cho cơ chế retry, thiếu metrics và thiếu cấu hình graceful shutdown.
+
+**Cách fix:**
+1. Thêm `isCritical()` vào [`AuditAction`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditAction.java).
+2. Tạo [`V24__create_audit_outbox_table.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V24__create_audit_outbox_table.sql), `AuditOutbox`, [`AuditOutboxService`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditOutboxService.java) với cơ chế `REQUIRES_NEW` fallback, `@Scheduled` retry (exponential backoff -> `DEAD_LETTER`), và giữ nguyên tính append-only của `audit_logs`.
+3. Cập nhật [`AuditServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditServiceImpl.java) ném `AuditPersistenceException` nếu cả `audit_logs` và `audit_outbox` cùng lỗi trên action `critical`, đồng thời redact cả `rawMetadata` và `errorMessage`.
+4. Cấu hình graceful shutdown (30s) + `TaskDecorator` trong [`AuditAsyncConfig`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditAsyncConfig.java) và thêm metrics vào [`ObservabilityMetrics`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/observability/ObservabilityMetrics.java).
+
+**Kết quả:**
+- 67/67 targeted audit & observability tests và 387/387 backend unit tests đều PASS.

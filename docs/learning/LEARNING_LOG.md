@@ -8386,3 +8386,74 @@ CourseSearchQueryHelper.ParsedSearch parsed = CourseSearchQueryHelper.parse("+Ja
 - [x] Token ngắn (`N5`..`N1`) và ký tự CJK (`日本語`, `文法`) vẫn tìm kiếm chính xác nhờ hybrid fallback
 - [x] Bảo toàn ranh giới `status = 'PUBLISHED'` cho cả `courses` và `lessons`
 - [x] Phân trang có tie-breaker `id DESC` và giới hạn `pageSize <= 100`
+
+---
+
+### 01/12/2026 - Gia cố Độ Bền Vững Audit Event: Criticality, Outbox Retry, Metrics & Graceful Shutdown (#485)
+
+**Tập trung vào:** Ngăn chặn mất âm thầm các sự kiện audit quan trọng khi CSDL gặp sự cố, xây dựng bảng `audit_outbox` + worker retry theo exponential backoff, expose metrics vận hành low-cardinality và cấu hình graceful shutdown cho `auditExecutor`.
+
+---
+
+### 1. Những gì đã học
+
+- **Phân loại mức độ quan trọng của Audit Action (`AuditAction.isCritical()`)**:
+  - Các hành động bảo mật, phân quyền, ghi danh và tài chính (`AUTH_TOKEN_REVOKED`, `PASSWORD_CHANGE`, `USER_LOCK`, `USER_UNLOCK`, `USER_DELETE`, `USER_ROLE_UPDATE`, `COURSE_ENROLLMENT_CREATE`, `ORDER_*`, `PAYMENT_*`) được đánh dấu `critical = true`.
+  - Các hành động thông thường (`AUTH_LOGIN`, `AUTH_LOGOUT`, `COURSE_*`, `LESSON_*`, `USER_PROFILE_UPDATE`) giữ `critical = false` để không làm gián đoạn luồng chính khi hệ thống audit gặp lỗi.
+- **Chiến lược Durable Outbox bảo toàn tính Append-Only của `audit_logs`**:
+  - Tạo bảng [`audit_outbox`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V24__create_audit_outbox_table.sql) tách biệt với `audit_logs` (`@Immutable`, không có `UPDATE`/`DELETE`).
+  - Khi `auditLogRepository.save(logEntry)` ném ngoại lệ, [`AuditServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditServiceImpl.java) gọi [`AuditOutboxService.enqueue`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditOutboxService.java) trong transaction `REQUIRES_NEW` với metadata và `errorMessage` đã được `AuditDataRedactor` làm sạch.
+  - Nếu cả `audit_logs` lẫn `audit_outbox` đều thất bại đối với action `critical`, hệ thống ném [`AuditPersistenceException`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditPersistenceException.java) thay vì nuốt lỗi âm thầm.
+- **Retry Worker, Dead-Letter & Retention**:
+  - [`AuditOutboxService.processPendingOutboxEvents`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditOutboxService.java) định kỳ lấy batch 50 bản ghi `PENDING` đến hạn, chèn lại vào `audit_logs` (giữ nguyên `eventCreatedAt` gốc) và đánh dấu `PROCESSED`.
+  - Nếu tiếp tục lỗi, áp dụng exponential backoff (`5s * 2^(retry-1)`, tối đa 300s) đến `maxRetries = 5` trước khi chuyển sang `DEAD_LETTER`. Bản ghi `PROCESSED` được dọn sau 30 ngày, còn `audit_logs` giữ nguyên append-only.
+- **Graceful Shutdown & Context Propagation (`AuditAsyncConfig`)**:
+  - Bật `waitForTasksToCompleteOnShutdown = true` (`awaitTerminationSeconds = 30`) và thêm `TaskDecorator` copy `MDC` (`correlationId`, `clientIp`) + `SecurityContext` sang các thread `audit-exec-*` rồi dọn sạch ở `finally`.
+
+---
+
+### 2. Code pattern hay
+
+```java
+// AuditServiceImpl.java - Fallback sang Durable Outbox, không nuốt lỗi với Critical Action
+} catch (Exception primaryEx) {
+    metrics.recordAuditPersistenceFailure(critical);
+    if (logEntry != null && auditOutboxService != null) {
+        try {
+            auditOutboxService.enqueue(logEntry, primaryEx);
+            metrics.recordAuditEvent(critical, "outbox_enqueued");
+            return;
+        } catch (Exception outboxEx) {
+            log.error("Failed to enqueue audit event into durable outbox", outboxEx);
+        }
+    }
+    metrics.recordAuditEventLost(critical);
+    if (critical) {
+        throw new AuditPersistenceException("Failed to durably persist critical audit event", primaryEx);
+    }
+}
+```
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- **Mã nguồn cập nhật / tạo mới**:
+  - [`AuditAction.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditAction.java), [`AuditPersistenceException.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditPersistenceException.java), [`AuditServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditServiceImpl.java), [`AuditAsyncConfig.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditAsyncConfig.java)
+  - [`AuditOutbox.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditOutbox.java), [`AuditOutboxStatus.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditOutboxStatus.java), [`AuditOutboxRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditOutboxRepository.java), [`AuditOutboxService.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditOutboxService.java)
+  - [`V24__create_audit_outbox_table.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V24__create_audit_outbox_table.sql)
+  - [`ObservabilityMetrics.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/observability/ObservabilityMetrics.java)
+  - [`AuditOutboxServiceTest.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/common/audit/AuditOutboxServiceTest.java), [`AuditAsyncConfigTest.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/common/audit/AuditAsyncConfigTest.java), [`AuditServiceImplTest.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/common/audit/AuditServiceImplTest.java), [`AuditMigrationH2IT.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/AuditMigrationH2IT.java)
+- **Kết quả kiểm thử**:
+  - Targeted Audit & Observability Tests: **67/67 passed**.
+  - Full backend test suite (`mvn -f backend/pom.xml test`): **387/387 passed** (`BUILD SUCCESS`).
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Phân loại `isCritical()` cho toàn bộ `AuditAction`
+- [x] Sự kiện `critical` không bao giờ bị mất âm thầm (fallback `audit_outbox` -> ném `AuditPersistenceException` nếu cả 2 DB write lỗi)
+- [x] `audit_logs` giữ nguyên `@Immutable` và append-only; outbox tự phục hồi theo exponential backoff và `DEAD_LETTER`
+- [x] Dữ liệu nhạy cảm được redact qua `AuditDataRedactor` trước khi lưu cả `audit_logs` lẫn `audit_outbox`
+- [x] Graceful shutdown (30s) + `TaskDecorator` truyền `MDC`/`SecurityContext` + low-cardinality Prometheus metrics
