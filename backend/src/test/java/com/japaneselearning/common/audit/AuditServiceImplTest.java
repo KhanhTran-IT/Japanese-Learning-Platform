@@ -1,9 +1,11 @@
 package com.japaneselearning.common.audit;
 
+import com.japaneselearning.common.observability.ObservabilityMetrics;
 import com.japaneselearning.module_user.entity.Role;
 import com.japaneselearning.module_user.entity.User;
 import com.japaneselearning.module_user.enums.RoleName;
 import com.japaneselearning.module_user.repository.UserRepository;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -18,6 +20,9 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -25,6 +30,7 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -138,5 +144,69 @@ class AuditServiceImplTest {
         auditService.recordAsync(event);
 
         verify(auditLogRepository).save(any(AuditLog.class));
+    }
+
+    @Test
+    @DisplayName("Critical action falls back to durable outbox when audit_logs persistence fails")
+    void record_CriticalAction_EnqueuesOutboxOnPrimaryFailure() {
+        AuditOutboxService outboxService = mock(AuditOutboxService.class);
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        ObservabilityMetrics metrics = new ObservabilityMetrics(registry);
+        Clock fixedClock = Clock.fixed(Instant.parse("2026-12-01T01:00:00Z"), ZoneOffset.UTC);
+
+        AuditServiceImpl durableService = new AuditServiceImpl(
+                auditLogRepository, dataRedactor, userRepository, fixedClock, outboxService, metrics);
+
+        when(dataRedactor.toJsonString(any())).thenReturn("{\"vnp_SecureHash\":\"[REDACTED]\"}");
+        doThrow(new RuntimeException("Transient DB lock")).when(auditLogRepository).save(any());
+
+        assertThatCode(() -> durableService.record(
+                AuditAction.PAYMENT_COMPLETED, "ORDER", "99", AuditOutcome.SUCCESS,
+                Map.of("vnp_SecureHash", "secret-123")))
+                .doesNotThrowAnyException();
+
+        ArgumentCaptor<AuditLog> outboxCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(outboxService).enqueue(outboxCaptor.capture(), any(RuntimeException.class));
+        assertThat(outboxCaptor.getValue().getMetadata()).isEqualTo("{\"vnp_SecureHash\":\"[REDACTED]\"}");
+        assertThat(registry.get("app.audit.persistence.failures").tag("critical", "true").counter().count()).isEqualTo(1.0);
+        assertThat(registry.get("app.audit.events").tag("critical", "true").tag("result", "outbox_enqueued").counter().count()).isEqualTo(1.0);
+    }
+
+    @Test
+    @DisplayName("Critical action throws AuditPersistenceException when both primary and outbox persistence fail")
+    void record_CriticalAction_ThrowsWhenBothPrimaryAndOutboxFail() {
+        AuditOutboxService outboxService = mock(AuditOutboxService.class);
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        ObservabilityMetrics metrics = new ObservabilityMetrics(registry);
+
+        AuditServiceImpl durableService = new AuditServiceImpl(
+                auditLogRepository, dataRedactor, userRepository, Clock.systemUTC(), outboxService, metrics);
+
+        doThrow(new RuntimeException("Primary DB down")).when(auditLogRepository).save(any());
+        doThrow(new RuntimeException("Outbox DB down")).when(outboxService).enqueue(any(), any());
+
+        assertThatThrownBy(() -> durableService.record(
+                AuditAction.USER_LOCK, "USER", "55", AuditOutcome.SUCCESS, Map.of()))
+                .isInstanceOf(AuditPersistenceException.class)
+                .hasMessageContaining("USER_LOCK");
+
+        assertThat(registry.get("app.audit.events.lost").tag("critical", "true").counter().count()).isEqualTo(1.0);
+        assertThat(registry.get("app.audit.events").tag("critical", "true").tag("result", "lost").counter().count()).isEqualTo(1.0);
+    }
+
+    @Test
+    @DisplayName("AuditAction classifies security, access control, enrollment, and financial actions as critical")
+    void auditAction_CriticalityClassification() {
+        assertThat(AuditAction.USER_LOCK.isCritical()).isTrue();
+        assertThat(AuditAction.USER_ROLE_UPDATE.isCritical()).isTrue();
+        assertThat(AuditAction.PASSWORD_CHANGE.isCritical()).isTrue();
+        assertThat(AuditAction.AUTH_TOKEN_REVOKED.isCritical()).isTrue();
+        assertThat(AuditAction.PAYMENT_COMPLETED.isCritical()).isTrue();
+        assertThat(AuditAction.ORDER_CREATE.isCritical()).isTrue();
+        assertThat(AuditAction.COURSE_ENROLLMENT_CREATE.isCritical()).isTrue();
+
+        assertThat(AuditAction.AUTH_LOGIN.isCritical()).isFalse();
+        assertThat(AuditAction.COURSE_CREATE.isCritical()).isFalse();
+        assertThat(AuditAction.USER_PROFILE_UPDATE.isCritical()).isFalse();
     }
 }

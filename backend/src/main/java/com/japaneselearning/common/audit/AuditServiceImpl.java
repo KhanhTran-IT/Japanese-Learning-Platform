@@ -1,6 +1,7 @@
 package com.japaneselearning.common.audit;
 
 import com.japaneselearning.common.logging.CorrelationIdFilter;
+import com.japaneselearning.common.observability.ObservabilityMetrics;
 import com.japaneselearning.module_user.entity.User;
 import com.japaneselearning.module_user.repository.UserRepository;
 import jakarta.persistence.criteria.Predicate;
@@ -41,17 +42,31 @@ public class AuditServiceImpl implements AuditService {
     private final AuditDataRedactor auditDataRedactor;
     private final UserRepository userRepository;
     private final Clock clock;
+    private final AuditOutboxService auditOutboxService;
+    private final ObservabilityMetrics metrics;
 
     public AuditServiceImpl(AuditLogRepository auditLogRepository, AuditDataRedactor auditDataRedactor, UserRepository userRepository) {
-        this(auditLogRepository, auditDataRedactor, userRepository, Clock.systemUTC());
+        this(auditLogRepository, auditDataRedactor, userRepository, Clock.systemUTC(), null, null);
+    }
+
+    public AuditServiceImpl(AuditLogRepository auditLogRepository, AuditDataRedactor auditDataRedactor, UserRepository userRepository, Clock clock) {
+        this(auditLogRepository, auditDataRedactor, userRepository, clock, null, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
-    public AuditServiceImpl(AuditLogRepository auditLogRepository, AuditDataRedactor auditDataRedactor, UserRepository userRepository, Clock clock) {
+    public AuditServiceImpl(
+            AuditLogRepository auditLogRepository,
+            AuditDataRedactor auditDataRedactor,
+            UserRepository userRepository,
+            Clock clock,
+            AuditOutboxService auditOutboxService,
+            ObservabilityMetrics metrics) {
         this.auditLogRepository = auditLogRepository;
         this.auditDataRedactor = auditDataRedactor;
         this.userRepository = userRepository;
         this.clock = clock != null ? clock : Clock.systemUTC();
+        this.auditOutboxService = auditOutboxService;
+        this.metrics = metrics;
     }
 
     @Override
@@ -154,20 +169,31 @@ public class AuditServiceImpl implements AuditService {
             return;
         }
 
+        boolean critical = event.getAction() != null && event.getAction().isCritical();
+        AuditLog logEntry = null;
+
         try {
             enrichEventContext(event);
 
             String sanitizedMetadataJson = event.getRawMetadata();
             if (sanitizedMetadataJson == null && event.getMetadata() != null) {
                 sanitizedMetadataJson = auditDataRedactor.toJsonString(event.getMetadata());
+            } else if (sanitizedMetadataJson != null) {
+                sanitizedMetadataJson = auditDataRedactor.redactRawString(sanitizedMetadataJson);
             }
 
             String safeErrorMessage = event.getErrorMessage();
-            if (safeErrorMessage != null && safeErrorMessage.length() > 500) {
-                safeErrorMessage = safeErrorMessage.substring(0, 500);
+            if (safeErrorMessage != null) {
+                String redactedError = auditDataRedactor.redactRawString(safeErrorMessage);
+                if (redactedError != null) {
+                    safeErrorMessage = redactedError;
+                }
+                if (safeErrorMessage.length() > 500) {
+                    safeErrorMessage = safeErrorMessage.substring(0, 500);
+                }
             }
 
-            AuditLog logEntry = AuditLog.builder()
+            logEntry = AuditLog.builder()
                     .actorId(event.getActorId())
                     .actorEmail(event.getActorEmail())
                     .actorRole(event.getActorRole())
@@ -184,11 +210,42 @@ public class AuditServiceImpl implements AuditService {
                     .build();
 
             auditLogRepository.save(logEntry);
+            if (metrics != null) {
+                metrics.recordAuditEvent(critical, "persisted");
+            }
             log.debug("Persisted audit log [id={}, action={}, outcome={}, correlationId={}]",
                     logEntry.getId(), logEntry.getAction(), logEntry.getOutcome(), logEntry.getCorrelationId());
 
-        } catch (Exception e) {
-            log.error("Failed to persist audit log for action {}: {}", event.getAction(), e.getMessage(), e);
+        } catch (Exception primaryEx) {
+            if (metrics != null) {
+                metrics.recordAuditPersistenceFailure(critical);
+            }
+            log.error("Failed to persist audit log for action {} (critical={}): {}",
+                    event.getAction(), critical, primaryEx.getMessage(), primaryEx);
+
+            if (logEntry != null && auditOutboxService != null) {
+                try {
+                    auditOutboxService.enqueue(logEntry, primaryEx);
+                    if (metrics != null) {
+                        metrics.recordAuditEvent(critical, "outbox_enqueued");
+                    }
+                    return;
+                } catch (Exception outboxEx) {
+                    log.error("Failed to enqueue audit event into durable outbox [action={}, critical={}]: {}",
+                            event.getAction(), critical, outboxEx.getMessage(), outboxEx);
+                }
+            }
+
+            if (metrics != null) {
+                metrics.recordAuditEventLost(critical);
+                metrics.recordAuditEvent(critical, critical ? "lost" : "suppressed");
+            }
+
+            if (critical) {
+                throw new AuditPersistenceException(
+                        "Failed to durably persist critical audit event for action " + event.getAction(),
+                        primaryEx);
+            }
         }
     }
 
