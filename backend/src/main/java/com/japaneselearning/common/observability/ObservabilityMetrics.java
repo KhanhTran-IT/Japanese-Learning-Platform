@@ -340,4 +340,63 @@ public class ObservabilityMetrics {
         }
         return paymentMethod.trim().toUpperCase();
     }
+
+    // ==========================================
+    // AUDIT DURABILITY METRICS
+    // ==========================================
+
+    public void recordAuditEvent(boolean critical, String result) {
+        String safeResult = (result == null || result.isBlank()) ? "unknown" : result.trim().toLowerCase();
+        Counter.builder("app.audit.events")
+                .description("Audit event persistence outcomes")
+                .tag("critical", String.valueOf(critical))
+                .tag("result", safeResult)
+                .register(meterRegistry)
+                .increment();
+    }
+
+    public void recordAuditPersistenceFailure(boolean critical) {
+        Counter.builder("app.audit.persistence.failures")
+                .description("Direct audit_logs persistence failures")
+                .tag("critical", String.valueOf(critical))
+                .register(meterRegistry)
+                .increment();
+    }
+
+    public void recordAuditOutboxEnqueued(boolean critical) {
+        Counter.builder("app.audit.outbox.enqueued")
+                .description("Audit events durably enqueued into audit_outbox")
+                .tag("critical", String.valueOf(critical))
+                .register(meterRegistry)
+                .increment();
+    }
+
+    public void recordAuditOutboxRecovered() {
+        Counter.builder("app.audit.outbox.recovered")
+                .description("Audit events recovered from outbox into audit_logs")
+                .register(meterRegistry)
+                .increment();
+    }
+
+    public void recordAuditOutboxRetry() {
+        Counter.builder("app.audit.outbox.retries")
+                .description("Audit outbox retry attempts")
+                .register(meterRegistry)
+                .increment();
+    }
+
+    public void recordAuditOutboxDeadLetter() {
+        Counter.builder("app.audit.outbox.dead.letter")
+                .description("Audit outbox events moved to DEAD_LETTER after max retries")
+                .register(meterRegistry)
+                .increment();
+    }
+
+    public void recordAuditEventLost(boolean critical) {
+        Counter.builder("app.audit.events.lost")
+                .description("Audit events lost after both primary and outbox persistence failed")
+                .tag("critical", String.valueOf(critical))
+                .register(meterRegistry)
+                .increment();
+    }
 }

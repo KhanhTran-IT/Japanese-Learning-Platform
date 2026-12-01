@@ -43,6 +43,18 @@ class AuditMigrationH2IT {
                 assertThat(rsRecord.getString("correlation_id")).isEqualTo("corr-abc-123");
                 assertThat(rsRecord.getString("metadata")).contains("security");
             }
+
+            // Run V24 (audit_outbox table and indexes)
+            ScriptUtils.executeSqlScript(conn, new ClassPathResource("db/migration/V24__create_audit_outbox_table.sql"));
+
+            try (Statement stmt = conn.createStatement()) {
+                stmt.execute("INSERT INTO audit_outbox (event_id, action, critical, outcome, status, retry_count, max_retries, next_retry_at, event_created_at) " +
+                             "VALUES ('evt-001', 'PAYMENT_COMPLETED', true, 'SUCCESS', 'PENDING', 0, 5, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
+
+                ResultSet rs = stmt.executeQuery("SELECT COUNT(*) FROM audit_outbox WHERE event_id = 'evt-001' AND status = 'PENDING' AND critical = true");
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getInt(1)).isEqualTo(1);
+            }
         }
     }
 }
