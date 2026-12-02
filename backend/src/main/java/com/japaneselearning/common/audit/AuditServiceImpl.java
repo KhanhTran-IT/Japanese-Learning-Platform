@@ -194,6 +194,7 @@ public class AuditServiceImpl implements AuditService {
             }
 
             logEntry = AuditLog.builder()
+                    .eventId(UUID.randomUUID().toString())
                     .actorId(event.getActorId())
                     .actorEmail(event.getActorEmail())
                     .actorRole(event.getActorRole())

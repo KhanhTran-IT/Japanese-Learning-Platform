@@ -12,6 +12,7 @@ import java.time.LocalDateTime;
 @Entity
 @Table(name = "audit_outbox", indexes = {
         @Index(name = "idx_audit_outbox_status_retry", columnList = "status, next_retry_at"),
+        @Index(name = "idx_audit_outbox_claimable", columnList = "status, next_retry_at, lease_expires_at"),
         @Index(name = "idx_audit_outbox_created_at", columnList = "created_at")
 })
 @Getter
@@ -88,6 +89,15 @@ public class AuditOutbox {
 
     @Column(name = "last_error", length = 500)
     private String lastError;
+
+    @Column(name = "claimed_by", length = 100)
+    private String claimedBy;
+
+    @Column(name = "claimed_at")
+    private LocalDateTime claimedAt;
+
+    @Column(name = "lease_expires_at")
+    private LocalDateTime leaseExpiresAt;
 
     @Column(name = "event_created_at", nullable = false)
     private LocalDateTime eventCreatedAt;

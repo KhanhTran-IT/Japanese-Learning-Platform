@@ -6,6 +6,7 @@ import org.hibernate.annotations.Immutable;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.UUID;
 
 /**
  * Immutable entity representing a single append-only audit trail record.
@@ -31,6 +32,9 @@ public class AuditLog {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    @Column(name = "event_id", unique = true, length = 64)
+    private String eventId;
 
     @Column(name = "actor_id")
     private Long actorId;
@@ -75,6 +79,9 @@ public class AuditLog {
 
     @PrePersist
     protected void onCreate() {
+        if (this.eventId == null || this.eventId.isBlank()) {
+            this.eventId = UUID.randomUUID().toString();
+        }
         if (this.createdAt == null) {
             this.createdAt = LocalDateTime.now(ZoneOffset.UTC);
         }

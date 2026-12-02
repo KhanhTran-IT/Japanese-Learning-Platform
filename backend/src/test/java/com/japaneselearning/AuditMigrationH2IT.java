@@ -55,6 +55,22 @@ class AuditMigrationH2IT {
                 assertThat(rs.next()).isTrue();
                 assertThat(rs.getInt(1)).isEqualTo(1);
             }
+
+            // Run V25 (horizontal scaling lease & event_id idempotency)
+            ScriptUtils.executeSqlScript(conn, new ClassPathResource("db/migration/V25__harden_audit_outbox_for_horizontal_scaling.sql"));
+
+            try (Statement stmt = conn.createStatement()) {
+                stmt.execute("UPDATE audit_outbox SET claimed_by = 'worker-1', claimed_at = CURRENT_TIMESTAMP, lease_expires_at = CURRENT_TIMESTAMP WHERE event_id = 'evt-001'");
+                ResultSet rsOutbox = stmt.executeQuery("SELECT claimed_by FROM audit_outbox WHERE event_id = 'evt-001'");
+                assertThat(rsOutbox.next()).isTrue();
+                assertThat(rsOutbox.getString("claimed_by")).isEqualTo("worker-1");
+
+                stmt.execute("INSERT INTO audit_logs (event_id, actor_id, actor_email, actor_role, action, outcome) " +
+                             "VALUES ('evt-log-001', 10, 'admin@example.com', 'ADMIN', 'USER_LOCK', 'SUCCESS')");
+                ResultSet rsLog = stmt.executeQuery("SELECT COUNT(*) FROM audit_logs WHERE event_id = 'evt-log-001'");
+                assertThat(rsLog.next()).isTrue();
+                assertThat(rsLog.getInt(1)).isEqualTo(1);
+            }
         }
     }
 }

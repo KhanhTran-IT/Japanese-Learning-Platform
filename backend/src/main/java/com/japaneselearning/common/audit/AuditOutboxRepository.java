@@ -13,11 +13,32 @@ import java.util.List;
 @Repository
 public interface AuditOutboxRepository extends JpaRepository<AuditOutbox, Long> {
 
-    @Query("SELECT o FROM AuditOutbox o WHERE o.status = :status AND o.nextRetryAt <= :now ORDER BY o.nextRetryAt ASC, o.id ASC")
-    List<AuditOutbox> findDueOutboxEvents(
+    @Query("SELECT o.id FROM AuditOutbox o " +
+           "WHERE o.status = :status " +
+           "  AND o.nextRetryAt <= :now " +
+           "  AND (o.leaseExpiresAt IS NULL OR o.leaseExpiresAt <= :now) " +
+           "ORDER BY o.nextRetryAt ASC, o.id ASC")
+    List<Long> findClaimableOutboxIds(
             @Param("status") AuditOutboxStatus status,
             @Param("now") LocalDateTime now,
             Pageable pageable);
+
+    @Modifying
+    @Query("UPDATE AuditOutbox o " +
+           "SET o.claimedBy = :instanceId, " +
+           "    o.claimedAt = :now, " +
+           "    o.leaseExpiresAt = :leaseExpiresAt, " +
+           "    o.updatedAt = :now " +
+           "WHERE o.id = :id " +
+           "  AND o.status = :status " +
+           "  AND o.nextRetryAt <= :now " +
+           "  AND (o.leaseExpiresAt IS NULL OR o.leaseExpiresAt <= :now)")
+    int claimOutboxItem(
+            @Param("id") Long id,
+            @Param("status") AuditOutboxStatus status,
+            @Param("instanceId") String instanceId,
+            @Param("now") LocalDateTime now,
+            @Param("leaseExpiresAt") LocalDateTime leaseExpiresAt);
 
     long countByStatus(AuditOutboxStatus status);
 

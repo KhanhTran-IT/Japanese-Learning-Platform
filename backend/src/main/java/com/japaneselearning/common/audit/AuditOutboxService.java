@@ -5,23 +5,28 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /**
- * Manages durable fallback persistence and scheduled retry recovery for failed audit events.
+ * Manages durable fallback persistence and horizontally scalable retry recovery for failed audit events.
  * <p>
- * Preserves append-only semantics on {@code audit_logs}: recovered events are inserted into
- * {@code audit_logs} with their original {@code eventCreatedAt}, while {@code audit_outbox}
- * tracks operational retry state and dead-lettering.
+ * Uses an atomic DB lease ({@code claimed_by}, {@code lease_expires_at}) so multiple backend instances
+ * cannot recover the same outbox item concurrently, and enforces idempotent recovery using the durable
+ * {@code event_id} unique constraint on {@code audit_logs} while preserving append-only semantics.
  */
 @Service
 @Slf4j
@@ -29,6 +34,7 @@ public class AuditOutboxService {
 
     static final int DEFAULT_BATCH_SIZE = 50;
     static final int DEFAULT_MAX_RETRIES = 5;
+    static final long DEFAULT_LEASE_SECONDS = 60L;
     private static final long BASE_BACKOFF_SECONDS = 5L;
     private static final long MAX_BACKOFF_SECONDS = 300L;
     private static final int PROCESSED_RETENTION_DAYS = 30;
@@ -37,6 +43,8 @@ public class AuditOutboxService {
     private final AuditLogRepository auditLogRepository;
     private final ObservabilityMetrics metrics;
     private final Clock clock;
+    private final TransactionTemplate requiresNewTxTemplate;
+    private final String instanceId;
 
     @Autowired
     public AuditOutboxService(
@@ -44,11 +52,54 @@ public class AuditOutboxService {
             AuditLogRepository auditLogRepository,
             ObservabilityMetrics metrics,
             MeterRegistry meterRegistry,
+            Clock clock,
+            PlatformTransactionManager transactionManager) {
+        this(outboxRepository, auditLogRepository, metrics, meterRegistry, clock, transactionManager,
+                "audit-worker-" + UUID.randomUUID());
+    }
+
+    public AuditOutboxService(
+            AuditOutboxRepository outboxRepository,
+            AuditLogRepository auditLogRepository,
+            ObservabilityMetrics metrics,
+            MeterRegistry meterRegistry,
             Clock clock) {
+        this(outboxRepository, auditLogRepository, metrics, meterRegistry, clock, null,
+                "audit-worker-" + UUID.randomUUID());
+    }
+
+    public AuditOutboxService(
+            AuditOutboxRepository outboxRepository,
+            AuditLogRepository auditLogRepository,
+            ObservabilityMetrics metrics,
+            Clock clock) {
+        this(outboxRepository, auditLogRepository, metrics, null, clock, null,
+                "audit-worker-" + UUID.randomUUID());
+    }
+
+    public AuditOutboxService(
+            AuditOutboxRepository outboxRepository,
+            AuditLogRepository auditLogRepository,
+            ObservabilityMetrics metrics,
+            MeterRegistry meterRegistry,
+            Clock clock,
+            PlatformTransactionManager transactionManager,
+            String instanceId) {
         this.outboxRepository = outboxRepository;
         this.auditLogRepository = auditLogRepository;
         this.metrics = metrics;
         this.clock = clock != null ? clock : Clock.systemUTC();
+        this.instanceId = (instanceId != null && !instanceId.isBlank())
+                ? instanceId
+                : "audit-worker-" + UUID.randomUUID();
+
+        if (transactionManager != null) {
+            TransactionTemplate template = new TransactionTemplate(transactionManager);
+            template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            this.requiresNewTxTemplate = template;
+        } else {
+            this.requiresNewTxTemplate = null;
+        }
 
         if (meterRegistry != null) {
             Gauge.builder("app.audit.outbox.size", outboxRepository,
@@ -65,21 +116,16 @@ public class AuditOutboxService {
         }
     }
 
-    public AuditOutboxService(
-            AuditOutboxRepository outboxRepository,
-            AuditLogRepository auditLogRepository,
-            ObservabilityMetrics metrics,
-            Clock clock) {
-        this(outboxRepository, auditLogRepository, metrics, null, clock);
-    }
-
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public AuditOutbox enqueue(AuditLog failedLog, Throwable cause) {
         LocalDateTime now = LocalDateTime.now(clock);
         boolean critical = failedLog.getAction() != null && failedLog.getAction().isCritical();
+        String durableEventId = (failedLog.getEventId() != null && !failedLog.getEventId().isBlank())
+                ? failedLog.getEventId()
+                : UUID.randomUUID().toString();
 
         AuditOutbox outbox = AuditOutbox.builder()
-                .eventId(UUID.randomUUID().toString())
+                .eventId(durableEventId)
                 .actorId(failedLog.getActorId())
                 .actorEmail(failedLog.getActorEmail())
                 .actorRole(failedLog.getActorRole())
@@ -107,32 +153,50 @@ public class AuditOutboxService {
         if (metrics != null) {
             metrics.recordAuditOutboxEnqueued(critical);
         }
-        log.warn("Enqueued failed audit event [outboxId={}, action={}, critical={}, correlationId={}]",
-                saved.getId(), saved.getAction(), critical, saved.getCorrelationId());
+        log.warn("Enqueued failed audit event [outboxId={}, eventId={}, action={}, critical={}, correlationId={}]",
+                saved.getId(), saved.getEventId(), saved.getAction(), critical, saved.getCorrelationId());
         return saved;
     }
 
     @Scheduled(fixedDelayString = "${app.audit.outbox.poll-interval-ms:5000}")
     public void processPendingOutboxEvents() {
         LocalDateTime now = LocalDateTime.now(clock);
-        List<AuditOutbox> dueEvents = outboxRepository.findDueOutboxEvents(
+        List<Long> candidateIds = outboxRepository.findClaimableOutboxIds(
                 AuditOutboxStatus.PENDING, now, PageRequest.of(0, DEFAULT_BATCH_SIZE));
 
-        for (AuditOutbox item : dueEvents) {
-            processSingleOutboxItem(item.getId());
+        for (Long outboxId : candidateIds) {
+            boolean claimed = executeInRequiresNew(() -> tryClaimOutboxItem(outboxId, now));
+            if (claimed) {
+                executeInRequiresNew(() -> {
+                    recoverClaimedItem(outboxId);
+                    return null;
+                });
+            }
         }
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void processSingleOutboxItem(Long outboxId) {
+    boolean tryClaimOutboxItem(Long outboxId, LocalDateTime now) {
+        LocalDateTime leaseExpiresAt = now.plusSeconds(DEFAULT_LEASE_SECONDS);
+        int updated = outboxRepository.claimOutboxItem(
+                outboxId, AuditOutboxStatus.PENDING, instanceId, now, leaseExpiresAt);
+        return updated == 1;
+    }
+
+    void recoverClaimedItem(Long outboxId) {
         AuditOutbox item = outboxRepository.findById(outboxId).orElse(null);
-        if (item == null || item.getStatus() != AuditOutboxStatus.PENDING) {
+        if (item == null || item.getStatus() != AuditOutboxStatus.PENDING || !instanceId.equals(item.getClaimedBy())) {
             return;
         }
 
         LocalDateTime now = LocalDateTime.now(clock);
+        if (auditLogRepository.existsByEventId(item.getEventId())) {
+            markProcessed(item, now);
+            return;
+        }
+
         try {
             AuditLog auditLog = AuditLog.builder()
+                    .eventId(item.getEventId())
                     .actorId(item.getActorId())
                     .actorEmail(item.getActorEmail())
                     .actorRole(item.getActorRole())
@@ -148,41 +212,70 @@ public class AuditOutboxService {
                     .createdAt(item.getEventCreatedAt())
                     .build();
 
-            auditLogRepository.save(auditLog);
-            item.setStatus(AuditOutboxStatus.PROCESSED);
-            item.setUpdatedAt(now);
-            item.setLastError(null);
-            outboxRepository.save(item);
+            auditLogRepository.saveAndFlush(auditLog);
+            markProcessed(item, now);
 
             if (metrics != null) {
                 metrics.recordAuditOutboxRecovered();
             }
-            log.info("Recovered audit outbox item [outboxId={}, auditLogId={}, action={}, correlationId={}]",
-                    item.getId(), auditLog.getId(), item.getAction(), item.getCorrelationId());
-        } catch (Exception ex) {
-            int nextRetry = item.getRetryCount() + 1;
-            item.setRetryCount(nextRetry);
-            item.setLastError(truncate(ex.getMessage(), 500));
-            item.setUpdatedAt(now);
-
-            if (nextRetry >= item.getMaxRetries()) {
-                item.setStatus(AuditOutboxStatus.DEAD_LETTER);
-                if (metrics != null) {
-                    metrics.recordAuditOutboxDeadLetter();
-                }
-                log.error("Audit outbox item moved to DEAD_LETTER after {} retries [outboxId={}, action={}, critical={}, correlationId={}]: {}",
-                        nextRetry, item.getId(), item.getAction(), item.isCritical(), item.getCorrelationId(), ex.getMessage());
-            } else {
-                long backoffSeconds = Math.min(BASE_BACKOFF_SECONDS * (1L << Math.min(nextRetry - 1, 10)), MAX_BACKOFF_SECONDS);
-                item.setNextRetryAt(now.plusSeconds(backoffSeconds));
-                if (metrics != null) {
-                    metrics.recordAuditOutboxRetry();
-                }
-                log.warn("Audit outbox retry #{} scheduled in {}s [outboxId={}, action={}]: {}",
-                        nextRetry, backoffSeconds, item.getId(), item.getAction(), ex.getMessage());
+            log.info("Recovered audit outbox item [outboxId={}, auditLogId={}, eventId={}, action={}, instanceId={}]",
+                    item.getId(), auditLog.getId(), item.getEventId(), item.getAction(), instanceId);
+        } catch (DataIntegrityViolationException dive) {
+            if (auditLogRepository.existsByEventId(item.getEventId())) {
+                log.info("Idempotent recovery hit for duplicate eventId={} [outboxId={}, instanceId={}]",
+                        item.getEventId(), item.getId(), instanceId);
+                markProcessed(item, now);
+                return;
             }
-            outboxRepository.save(item);
+            handleRetryOrDeadLetter(item, now, dive);
+        } catch (Exception ex) {
+            handleRetryOrDeadLetter(item, now, ex);
         }
+    }
+
+    private void markProcessed(AuditOutbox item, LocalDateTime now) {
+        item.setStatus(AuditOutboxStatus.PROCESSED);
+        item.setLastError(null);
+        item.setClaimedBy(null);
+        item.setClaimedAt(null);
+        item.setLeaseExpiresAt(null);
+        item.setUpdatedAt(now);
+        outboxRepository.save(item);
+    }
+
+    private void handleRetryOrDeadLetter(AuditOutbox item, LocalDateTime now, Exception ex) {
+        int nextRetry = item.getRetryCount() + 1;
+        item.setRetryCount(nextRetry);
+        item.setLastError(truncate(ex.getMessage(), 500));
+        item.setClaimedBy(null);
+        item.setClaimedAt(null);
+        item.setLeaseExpiresAt(null);
+        item.setUpdatedAt(now);
+
+        if (nextRetry >= item.getMaxRetries()) {
+            item.setStatus(AuditOutboxStatus.DEAD_LETTER);
+            if (metrics != null) {
+                metrics.recordAuditOutboxDeadLetter();
+            }
+            log.error("Audit outbox item moved to DEAD_LETTER after {} retries [outboxId={}, eventId={}, action={}, critical={}]: {}",
+                    nextRetry, item.getId(), item.getEventId(), item.getAction(), item.isCritical(), ex.getMessage());
+        } else {
+            long backoffSeconds = Math.min(BASE_BACKOFF_SECONDS * (1L << Math.min(nextRetry - 1, 10)), MAX_BACKOFF_SECONDS);
+            item.setNextRetryAt(now.plusSeconds(backoffSeconds));
+            if (metrics != null) {
+                metrics.recordAuditOutboxRetry();
+            }
+            log.warn("Audit outbox retry #{} scheduled in {}s [outboxId={}, eventId={}, action={}]: {}",
+                    nextRetry, backoffSeconds, item.getId(), item.getEventId(), item.getAction(), ex.getMessage());
+        }
+        outboxRepository.save(item);
+    }
+
+    private <T> T executeInRequiresNew(Supplier<T> action) {
+        if (requiresNewTxTemplate != null) {
+            return requiresNewTxTemplate.execute(status -> action.get());
+        }
+        return action.get();
     }
 
     @Scheduled(cron = "${app.audit.outbox.cleanup-cron:0 30 3 * * ?}")

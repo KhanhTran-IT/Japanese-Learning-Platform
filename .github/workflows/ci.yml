@@ -192,7 +192,7 @@ jobs:
           DB_NAME: "japanese_learning_db"
           DB_USER: "root"
           DB_PASSWORD: "root_ci_password"
-        run: mvn -B test -Dtest=RealMariaDbIntegrationIT,CourseSearchMariaDbIT
+        run: mvn -B test -Dtest=RealMariaDbIntegrationIT,CourseSearchMariaDbIT,AuditOutboxMariaDbConcurrencyIT
 
       - name: Publish MariaDB IT Results
         if: always()
