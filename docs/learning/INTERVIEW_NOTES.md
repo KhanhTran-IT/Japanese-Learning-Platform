@@ -7218,3 +7218,25 @@ Trả lời:
 Trả lời:
 - Tuyệt đối tuân thủ **low-cardinality tags**: chỉ gắn nhãn có tập giá trị nhỏ cố định như `critical=true|false`, `result=persisted|outbox_enqueued|suppressed|lost`, `status=pending|dead_letter`.
 - Không bao giờ đưa `actorId`, `actorEmail`, `targetId`, `correlationId` hay `action` (nếu mở rộng nhiều) làm label khi không cần thiết để tránh cardinality explosion.
+
+---
+
+## Multi-Instance Audit Outbox Scaling & Idempotency
+
+#### Câu 1: Tại sao `processPendingOutboxEvents()` gọi `this.processSingleOutboxItem()` lại không tạo transaction `REQUIRES_NEW` mới, và khắc phục thế nào?
+
+Trả lời:
+- Spring `@Transactional` hoạt động qua AOP Proxy. Khi một method trong cùng class gọi `this.methodB()`, lời gọi đi trực tiếp qua `this` chứ không qua proxy, nên `@Transactional(propagation = Propagation.REQUIRES_NEW)` bị bỏ qua hoàn toàn.
+- Trong [`AuditOutboxService`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditOutboxService.java), ta dùng `TransactionTemplate` cấu hình `PROPAGATION_REQUIRES_NEW` để đảm bảo bước **claim lease** được commit độc lập ngay lập tức trước khi chạy bước **recover**, giúp các instance khác nhìn thấy lease ngay.
+
+#### Câu 2: Điều gì xảy ra nếu một worker claim lease xong nhưng bị crash trước khi kịp ghi `audit_logs`?
+
+Trả lời:
+- Lease có thời hạn `lease_expires_at = now + 60s`. Khi worker bị crash, sau 60 giây điều kiện `(lease_expires_at IS NULL OR lease_expires_at <= :now)` trở lại đúng, cho phép một worker khỏe mạnh khác atomically thu hồi lease và phục hồi sự kiện.
+- Nếu worker cũ thực ra chỉ bị treo GC rồi tỉnh lại và cũng cố ghi `audit_logs`, ràng buộc `uq_audit_logs_event_id UNIQUE (event_id)` sẽ chặn bản ghi trùng, và `DataIntegrityViolationException` được xử lý idempotent để đánh dấu `PROCESSED`.
+
+#### Câu 3: Tại sao xóa `_remote.repositories` lại giải quyết được lỗi Maven Central `429 Too Many Requests` trên CI?
+
+Trả lời:
+- Khi `actions/setup-java` khôi phục cache `~/.m2/repository`, các file `_remote.repositories` lưu ID repository từ môi trường trước. Maven 3.9+ (đã bỏ cờ `-llr`) thấy ID khác sẽ gửi hàng trăm request kiểm tra lại lên `repo.maven.apache.org`, gây `429 Too Many Requests`.
+- Xóa `_remote.repositories` sau bước `setup-java` kết hợp `-ntp -itr -Daether.connector.http.retryHandler.count=5` giúp Maven dùng trực tiếp artifact đã cache và chỉ tải những gói thực sự thiếu.

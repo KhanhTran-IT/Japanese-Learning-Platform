@@ -12238,3 +12238,28 @@ AuditServiceImpl.persistEvent()
           └── [FAIL] ──► critical? ──► [YES] throw AuditPersistenceException
                                    ──► [NO]  suppress + metric(suppressed)
 ```
+
+---
+
+## 257. Atomic DB Lease Claiming & Idempotent Outbox Recovery in Multi-Instance Systems 🟢
+
+### Khái niệm là gì?
+
+Khi scale backend theo chiều ngang (nhiều pod/container cùng chạy `@Scheduled`), một bảng outbox đơn thuần sẽ gặp 2 lỗi nghiêm trọng:
+1. **Duplicate Processing Race**: Hai instance cùng `SELECT ... WHERE status = 'PENDING'` và cùng xử lý một bản ghi.
+2. **Orphaned Lock on Crash**: Nếu một instance giữ bản ghi ở trạng thái `PROCESSING` rồi bị crash/kill, bản ghi đó sẽ bị kẹt vĩnh viễn.
+
+### Giải pháp chuẩn: Atomic Lease + Durable `event_id`
+
+1. **Atomic Lease Claim (`UPDATE ... WHERE`)**:
+   - Thay vì `SELECT` rồi mới `UPDATE`, worker thực hiện câu lệnh nguyên tử:
+     ```sql
+     UPDATE audit_outbox
+     SET claimed_by = :instanceId, claimed_at = :now, lease_expires_at = :leaseUntil
+     WHERE id = :id AND status = 'PENDING' AND next_retry_at <= :now
+       AND (lease_expires_at IS NULL OR lease_expires_at <= :now)
+     ```
+   - Chỉ instance nào nhận `affectedRows == 1` mới được quyền phục hồi; các instance khác thấy `affectedRows == 0` và bỏ qua ngay.
+   - Nếu worker bị crash, sau `lease_expires_at` (ví dụ 60 giây), instance khác tự động thu hồi lease.
+2. **Idempotent Recovery (`uq_audit_logs_event_id`)**:
+   - Mỗi sự kiện mang theo `event_id` duy nhất (`UUID`) từ lúc khởi tạo `AuditLog` qua `audit_outbox` đến khi phục hồi, kết hợp `UNIQUE (event_id)` trên `audit_logs` để đảm bảo **exact-once** ngay cả khi lease hết hạn giữa lúc mạng chậm.

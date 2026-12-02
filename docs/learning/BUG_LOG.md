@@ -3579,3 +3579,38 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 
 **Kết quả:**
 - 67/67 targeted audit & observability tests và 387/387 backend unit tests đều PASS.
+
+---
+
+### Bug #086: Multi-Instance AuditOutbox Race Condition & Non-Idempotent Recovery (#486)
+
+- **Ngày phát hiện:** 02/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🔴 Critical (Nhiều backend instance có thể cùng phục hồi 1 bản ghi `audit_outbox` tạo duplicate trong `audit_logs`)
+- **Thành phần ảnh hưởng:**
+  - [`backend/src/main/java/com/japaneselearning/common/audit/AuditOutboxService.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditOutboxService.java)
+  - [`backend/src/main/java/com/japaneselearning/common/audit/AuditOutboxRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditOutboxRepository.java)
+  - [`backend/src/main/java/com/japaneselearning/common/audit/AuditLog.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditLog.java)
+
+**Mô tả triệu chứng:**
+- `processPendingOutboxEvents()` không có cơ chế claim/lease và tự gọi `this.processSingleOutboxItem()` (bypass `@Transactional(REQUIRES_NEW)`), khiến nhiều instance cùng đọc và ghi trùng bản ghi `audit_logs`.
+
+**Cách fix:**
+1. Tạo [`V25__harden_audit_outbox_for_horizontal_scaling.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V25__harden_audit_outbox_for_horizontal_scaling.sql) thêm `audit_logs.event_id` (`uq_audit_logs_event_id`) và các cột lease (`claimed_by`, `claimed_at`, `lease_expires_at`, `idx_audit_outbox_claimable`).
+2. Dùng `claimOutboxItem` + `TransactionTemplate(PROPAGATION_REQUIRES_NEW)` trong `AuditOutboxService` và kiểm tra `existsByEventId` + `DataIntegrityViolationException` để phục hồi idempotent.
+3. Bổ sung [`AuditOutboxConcurrencyH2IT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/common/audit/AuditOutboxConcurrencyH2IT.java) và [`AuditOutboxMariaDbConcurrencyIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/AuditOutboxMariaDbConcurrencyIT.java) (4 worker song song, 20 event, lease hết hạn).
+
+---
+
+### Bug #087: CI/CD npm audit Critical/High Vulnerabilities & Maven Central 429 Rate Limit (#488)
+
+- **Ngày phát hiện:** 02/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟠 High (Làm fail 2 job CI: `Security & Dependency Scanning` và `backend-unit`)
+- **Thành phần ảnh hưởng:**
+  - [`frontend/package-lock.json`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/package-lock.json)
+  - [`.github/workflows/ci.yml`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/.github/workflows/ci.yml)
+
+**Cách fix:**
+1. Tái tạo `frontend/package-lock.json` trong phạm vi semver, loại bỏ 1 critical (`cross-spawn`) và 8 high (`axios`, `vue`, `vite`, `undici`, ...) -> `npm audit --audit-level=high` & `critical` PASS.
+2. Xóa `_remote.repositories` sau `actions/setup-java` và thêm `-ntp -itr -Daether.connector.http.retryHandler.count=5` cho toàn bộ lệnh `mvn` trong `ci.yml` -> 389/389 backend tests PASS.
