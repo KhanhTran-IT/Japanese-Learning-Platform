@@ -65,9 +65,12 @@ jobs:
           java-version: '21'
           cache: 'maven'
 
+      - name: Clear stale Maven _remote.repositories cache markers
+        run: find "${HOME}/.m2/repository" -name "_remote.repositories" -delete 2>/dev/null || true
+
       - name: Resolve Maven Dependencies for Offline Scanning
         working-directory: backend
-        run: mvn -B dependency:resolve dependency:resolve-plugins
+        run: mvn -B -ntp -itr -Daether.connector.http.retryHandler.count=5 dependency:resolve dependency:resolve-plugins
 
       - name: Maven Dependency Vulnerability Scan (Trivy FS)
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
@@ -142,8 +145,11 @@ jobs:
           java-version: '21'
           cache: 'maven'
 
+      - name: Clear stale Maven _remote.repositories cache markers
+        run: find "${HOME}/.m2/repository" -name "_remote.repositories" -delete 2>/dev/null || true
+
       - name: Run Maven unit & H2 integration tests
-        run: mvn -B clean test
+        run: mvn -B -ntp -itr -Daether.connector.http.retryHandler.count=5 clean test
 
       - name: Publish Unit Test Results
         if: always()
@@ -183,6 +189,9 @@ jobs:
           java-version: '21'
           cache: 'maven'
 
+      - name: Clear stale Maven _remote.repositories cache markers
+        run: find "${HOME}/.m2/repository" -name "_remote.repositories" -delete 2>/dev/null || true
+
       - name: Run Real MariaDB Integration Tests
         working-directory: backend
         env:
@@ -192,7 +201,7 @@ jobs:
           DB_NAME: "japanese_learning_db"
           DB_USER: "root"
           DB_PASSWORD: "root_ci_password"
-        run: mvn -B test -Dtest=RealMariaDbIntegrationIT,CourseSearchMariaDbIT,AuditOutboxMariaDbConcurrencyIT
+        run: mvn -B -ntp -itr -Daether.connector.http.retryHandler.count=5 test -Dtest=RealMariaDbIntegrationIT,CourseSearchMariaDbIT,AuditOutboxMariaDbConcurrencyIT
 
       - name: Publish MariaDB IT Results
         if: always()
@@ -226,9 +235,12 @@ jobs:
           java-version: '21'
           cache: 'maven'
 
+      - name: Clear stale Maven _remote.repositories cache markers
+        run: find "${HOME}/.m2/repository" -name "_remote.repositories" -delete 2>/dev/null || true
+
       - name: Package Backend Application JAR
         working-directory: backend
-        run: mvn -B package -DskipTests
+        run: mvn -B -ntp -itr -Daether.connector.http.retryHandler.count=5 package -DskipTests
 
       - name: Build production backend container image
         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
@@ -306,6 +318,9 @@ jobs:
           java-version: '21'
           cache: 'maven'
 
+      - name: Clear stale Maven _remote.repositories cache markers
+        run: find "${HOME}/.m2/repository" -name "_remote.repositories" -delete 2>/dev/null || true
+
       - name: Set up Node.js 22
         uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
         with:
@@ -313,7 +328,7 @@ jobs:
 
       - name: Package Backend Application JAR
         working-directory: backend
-        run: mvn -B package -DskipTests
+        run: mvn -B -ntp -itr -Daether.connector.http.retryHandler.count=5 package -DskipTests
 
       - name: Launch Backend Application for E2E Testing
         working-directory: backend
