@@ -26,6 +26,8 @@ public interface AuditLogRepository extends JpaRepository<AuditLog, Long>, JpaSp
 
     List<AuditLog> findByCorrelationId(String correlationId);
 
+    boolean existsByEventId(String eventId);
+
     Page<AuditLog> findByCreatedAtBetween(LocalDateTime from, LocalDateTime to, Pageable pageable);
 
     // --- Append-Only Guarantees: Explicitly disable delete operations ---

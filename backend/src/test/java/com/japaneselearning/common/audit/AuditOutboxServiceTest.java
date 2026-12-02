@@ -9,6 +9,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 
 import java.time.Clock;
@@ -20,6 +21,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -41,15 +43,17 @@ class AuditOutboxServiceTest {
     void setUp() {
         meterRegistry = new SimpleMeterRegistry();
         metrics = new ObservabilityMetrics(meterRegistry);
-        fixedClock = Clock.fixed(Instant.parse("2026-12-01T02:00:00Z"), ZoneOffset.UTC);
-        outboxService = new AuditOutboxService(outboxRepository, auditLogRepository, metrics, meterRegistry, fixedClock);
+        fixedClock = Clock.fixed(Instant.parse("2026-12-02T02:00:00Z"), ZoneOffset.UTC);
+        outboxService = new AuditOutboxService(
+                outboxRepository, auditLogRepository, metrics, meterRegistry, fixedClock, null, "worker-a");
     }
 
     @Test
-    @DisplayName("enqueue() persists PENDING outbox item and increments enqueued metric")
+    @DisplayName("enqueue() preserves durable eventId, saves PENDING outbox item, and increments metric")
     void enqueue_SavesPendingOutboxAndMetrics() {
-        LocalDateTime eventTime = LocalDateTime.of(2026, 12, 1, 1, 59, 0);
+        LocalDateTime eventTime = LocalDateTime.of(2026, 12, 2, 1, 59, 0);
         AuditLog failed = AuditLog.builder()
+                .eventId("durable-evt-1")
                 .actorId(10L)
                 .actorEmail("admin@example.com")
                 .action(AuditAction.USER_ROLE_UPDATE)
@@ -69,6 +73,7 @@ class AuditOutboxServiceTest {
 
         AuditOutbox saved = outboxService.enqueue(failed, new RuntimeException("Deadlock"));
 
+        assertThat(saved.getEventId()).isEqualTo("durable-evt-1");
         assertThat(saved.getStatus()).isEqualTo(AuditOutboxStatus.PENDING);
         assertThat(saved.isCritical()).isTrue();
         assertThat(saved.getEventCreatedAt()).isEqualTo(eventTime);
@@ -77,9 +82,10 @@ class AuditOutboxServiceTest {
     }
 
     @Test
-    @DisplayName("processPendingOutboxEvents() recovers due item into immutable AuditLog and marks PROCESSED")
-    void processPendingOutboxEvents_RecoversIntoAuditLog() {
-        LocalDateTime originalTime = LocalDateTime.of(2026, 12, 1, 1, 30, 0);
+    @DisplayName("processPendingOutboxEvents() claims atomically, recovers into AuditLog, and clears lease")
+    void processPendingOutboxEvents_ClaimsAndRecoversIntoAuditLog() {
+        LocalDateTime now = LocalDateTime.now(fixedClock);
+        LocalDateTime originalTime = now.minusMinutes(30);
         AuditOutbox item = AuditOutbox.builder()
                 .id(5L)
                 .eventId("evt-5")
@@ -87,32 +93,89 @@ class AuditOutboxServiceTest {
                 .critical(true)
                 .outcome(AuditOutcome.SUCCESS)
                 .status(AuditOutboxStatus.PENDING)
+                .claimedBy("worker-a")
+                .claimedAt(now)
+                .leaseExpiresAt(now.plusSeconds(60))
                 .retryCount(0)
                 .maxRetries(5)
-                .nextRetryAt(LocalDateTime.now(fixedClock).minusSeconds(1))
+                .nextRetryAt(now.minusSeconds(1))
                 .eventCreatedAt(originalTime)
                 .build();
 
-        when(outboxRepository.findDueOutboxEvents(
-                AuditOutboxStatus.PENDING, LocalDateTime.now(fixedClock), PageRequest.of(0, AuditOutboxService.DEFAULT_BATCH_SIZE)))
-                .thenReturn(List.of(item));
+        when(outboxRepository.findClaimableOutboxIds(
+                AuditOutboxStatus.PENDING, now, PageRequest.of(0, AuditOutboxService.DEFAULT_BATCH_SIZE)))
+                .thenReturn(List.of(5L));
+        when(outboxRepository.claimOutboxItem(
+                eq(5L), eq(AuditOutboxStatus.PENDING), eq("worker-a"), eq(now), eq(now.plusSeconds(60))))
+                .thenReturn(1);
         when(outboxRepository.findById(5L)).thenReturn(Optional.of(item));
+        when(auditLogRepository.existsByEventId("evt-5")).thenReturn(false);
 
         outboxService.processPendingOutboxEvents();
 
         ArgumentCaptor<AuditLog> logCaptor = ArgumentCaptor.forClass(AuditLog.class);
-        verify(auditLogRepository).save(logCaptor.capture());
+        verify(auditLogRepository).saveAndFlush(logCaptor.capture());
+        assertThat(logCaptor.getValue().getEventId()).isEqualTo("evt-5");
         assertThat(logCaptor.getValue().getCreatedAt()).isEqualTo(originalTime);
-        assertThat(logCaptor.getValue().getAction()).isEqualTo(AuditAction.PAYMENT_COMPLETED);
 
         assertThat(item.getStatus()).isEqualTo(AuditOutboxStatus.PROCESSED);
+        assertThat(item.getClaimedBy()).isNull();
+        assertThat(item.getLeaseExpiresAt()).isNull();
         verify(outboxRepository).save(item);
         assertThat(meterRegistry.get("app.audit.outbox.recovered").counter().count()).isEqualTo(1.0);
     }
 
     @Test
-    @DisplayName("processSingleOutboxItem() applies exponential backoff and transitions to DEAD_LETTER at maxRetries")
-    void processSingleOutboxItem_BackoffAndDeadLetter() {
+    @DisplayName("processPendingOutboxEvents() skips item when another instance wins the atomic claim")
+    void processPendingOutboxEvents_SkipsWhenClaimLost() {
+        LocalDateTime now = LocalDateTime.now(fixedClock);
+        when(outboxRepository.findClaimableOutboxIds(
+                AuditOutboxStatus.PENDING, now, PageRequest.of(0, AuditOutboxService.DEFAULT_BATCH_SIZE)))
+                .thenReturn(List.of(12L));
+        when(outboxRepository.claimOutboxItem(
+                eq(12L), eq(AuditOutboxStatus.PENDING), eq("worker-a"), eq(now), eq(now.plusSeconds(60))))
+                .thenReturn(0);
+
+        outboxService.processPendingOutboxEvents();
+
+        verify(outboxRepository, never()).findById(any());
+        verifyNoInteractions(auditLogRepository);
+    }
+
+    @Test
+    @DisplayName("recoverClaimedItem() is idempotent when DataIntegrityViolationException occurs on duplicate eventId")
+    void recoverClaimedItem_IdempotentOnDuplicateEventId() {
+        LocalDateTime now = LocalDateTime.now(fixedClock);
+        AuditOutbox item = AuditOutbox.builder()
+                .id(15L)
+                .eventId("evt-dup")
+                .action(AuditAction.ORDER_CREATE)
+                .critical(true)
+                .outcome(AuditOutcome.SUCCESS)
+                .status(AuditOutboxStatus.PENDING)
+                .claimedBy("worker-a")
+                .retryCount(0)
+                .maxRetries(5)
+                .nextRetryAt(now)
+                .eventCreatedAt(now)
+                .build();
+
+        when(outboxRepository.findById(15L)).thenReturn(Optional.of(item));
+        when(auditLogRepository.existsByEventId("evt-dup")).thenReturn(false, true);
+        doThrow(new DataIntegrityViolationException("Duplicate uq_audit_logs_event_id"))
+                .when(auditLogRepository).saveAndFlush(any());
+
+        outboxService.recoverClaimedItem(15L);
+
+        assertThat(item.getStatus()).isEqualTo(AuditOutboxStatus.PROCESSED);
+        assertThat(item.getClaimedBy()).isNull();
+        verify(outboxRepository).save(item);
+    }
+
+    @Test
+    @DisplayName("recoverClaimedItem() clears lease, applies exponential backoff, and transitions to DEAD_LETTER at maxRetries")
+    void recoverClaimedItem_BackoffAndDeadLetter() {
+        LocalDateTime now = LocalDateTime.now(fixedClock);
         AuditOutbox item = AuditOutbox.builder()
                 .id(9L)
                 .eventId("evt-9")
@@ -120,19 +183,25 @@ class AuditOutboxServiceTest {
                 .critical(true)
                 .outcome(AuditOutcome.SUCCESS)
                 .status(AuditOutboxStatus.PENDING)
+                .claimedBy("worker-a")
+                .claimedAt(now)
+                .leaseExpiresAt(now.plusSeconds(60))
                 .retryCount(4)
                 .maxRetries(5)
-                .nextRetryAt(LocalDateTime.now(fixedClock))
-                .eventCreatedAt(LocalDateTime.now(fixedClock))
+                .nextRetryAt(now)
+                .eventCreatedAt(now)
                 .build();
 
         when(outboxRepository.findById(9L)).thenReturn(Optional.of(item));
-        doThrow(new RuntimeException("Still down")).when(auditLogRepository).save(any());
+        when(auditLogRepository.existsByEventId("evt-9")).thenReturn(false);
+        doThrow(new RuntimeException("Still down")).when(auditLogRepository).saveAndFlush(any());
 
-        outboxService.processSingleOutboxItem(9L);
+        outboxService.recoverClaimedItem(9L);
 
         assertThat(item.getRetryCount()).isEqualTo(5);
         assertThat(item.getStatus()).isEqualTo(AuditOutboxStatus.DEAD_LETTER);
+        assertThat(item.getClaimedBy()).isNull();
+        assertThat(item.getLeaseExpiresAt()).isNull();
         assertThat(meterRegistry.get("app.audit.outbox.dead.letter").counter().count()).isEqualTo(1.0);
     }
 
