@@ -8457,3 +8457,62 @@ CourseSearchQueryHelper.ParsedSearch parsed = CourseSearchQueryHelper.parse("+Ja
 - [x] `audit_logs` giữ nguyên `@Immutable` và append-only; outbox tự phục hồi theo exponential backoff và `DEAD_LETTER`
 - [x] Dữ liệu nhạy cảm được redact qua `AuditDataRedactor` trước khi lưu cả `audit_logs` lẫn `audit_outbox`
 - [x] Graceful shutdown (30s) + `TaskDecorator` truyền `MDC`/`SecurityContext` + low-cardinality Prometheus metrics
+
+---
+
+### 02/12/2026 - Gia cố AuditOutboxService cho Horizontal Scaling, Idempotent Recovery & CI/CD Hardening (#486 / #488)
+
+**Tập trung vào:** Ngăn chặn nhiều backend instance xử lý trùng cùng một bản ghi `audit_outbox` bằng chiến lược atomic lease claiming + durable `event_id` idempotency, đồng thời xử lý triệt để lỗi CI/CD (`npm audit` và Maven Central `429 Too Many Requests`).
+
+---
+
+### 1. Những gì đã học
+
+- **Atomic DB Lease Claiming cho Horizontal Scaling (`V25` + `AuditOutboxService`)**:
+  - Trước đây, `processPendingOutboxEvents()` đọc danh sách `PENDING` rồi tự gọi `this.processSingleOutboxItem(id)` (gây **self-invocation bypass** `@Transactional(REQUIRES_NEW)`), và không có khóa/lease nên khi chạy nhiều instance, cả 2 instance cùng lấy và insert trùng vào `audit_logs`.
+  - **Giải pháp**:
+    - [`V25__harden_audit_outbox_for_horizontal_scaling.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V25__harden_audit_outbox_for_horizontal_scaling.sql): Thêm `claimed_by`, `claimed_at`, `lease_expires_at` + index `idx_audit_outbox_claimable` trên `audit_outbox`, và `event_id` (`uq_audit_logs_event_id UNIQUE`) trên `audit_logs`.
+    - [`AuditOutboxRepository.claimOutboxItem`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditOutboxRepository.java): Thực hiện `UPDATE ... WHERE id = :id AND status = 'PENDING' AND nextRetryAt <= :now AND (leaseExpiresAt IS NULL OR leaseExpiresAt <= :now)` trong `TransactionTemplate(PROPAGATION_REQUIRES_NEW)` để commit lease (`60s`) ngay lập tức.
+    - Nếu worker trước đó bị crash, sau `60s` (`leaseExpiresAt <= :now`), instance khỏe mạnh khác sẽ tự động thu hồi lease.
+- **Idempotent Recovery với Durable `event_id`**:
+  - [`AuditLog`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditLog.java) & [`AuditServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditServiceImpl.java): Gán `eventId` ngay từ đầu và giữ nguyên khi enqueue vào `audit_outbox`.
+  - Khi phục hồi, kiểm tra `existsByEventId` + `saveAndFlush` bắt `DataIntegrityViolationException` để đảm bảo mỗi `event_id` chỉ tồn tại đúng 1 lần trong `audit_logs`.
+- **Sửa lỗi CI/CD (`#488`)**:
+  - **Frontend `npm audit`**: Tái tạo [`frontend/package-lock.json`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/package-lock.json) trong phạm vi semver để loại bỏ **1 critical** (`cross-spawn`) và **8 high** (`axios`, `vue`, `vite`, `undici`, ...), giữ nguyên `npm ci` và 197/197 Vitest tests.
+  - **Maven Central `429 Too Many Requests`**: Xóa `_remote.repositories` sau `actions/setup-java` (`cache: 'maven'`) và thêm `-ntp -itr -Daether.connector.http.retryHandler.count=5` trong [`.github/workflows/ci.yml`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/.github/workflows/ci.yml) (lưu ý `-llr` đã bị Maven 3.9.1+ loại bỏ).
+
+---
+
+### 2. Code pattern hay
+
+```java
+// AuditOutboxService.java - Atomic lease claim + REQUIRES_NEW qua TransactionTemplate
+for (Long outboxId : candidateIds) {
+    boolean claimed = executeInRequiresNew(() -> tryClaimOutboxItem(outboxId, now));
+    if (claimed) {
+        executeInRequiresNew(() -> {
+            recoverClaimedItem(outboxId);
+            return null;
+        });
+    }
+}
+```
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- **Kiểm thử Backend**:
+  - [`AuditOutboxConcurrencyH2IT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/common/audit/AuditOutboxConcurrencyH2IT.java) (4 worker song song, 20 sự kiện, thu hồi lease hết hạn, idempotency) & [`AuditOutboxMariaDbConcurrencyIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/AuditOutboxMariaDbConcurrencyIT.java) (MariaDB 10.11 trong CI).
+  - Full backend test suite: **389/389 passed** (`BUILD SUCCESS`).
+- **Kiểm thử Frontend**:
+  - `npm ci`, `npm audit --audit-level=high` & `critical` (0 critical, 0 high), **197/197 Vitest tests passed**, `vite build` thành công.
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Atomic DB lease claim (`claimed_by`, `lease_expires_at`) ngăn xử lý trùng giữa nhiều instance
+- [x] Dùng `TransactionTemplate(PROPAGATION_REQUIRES_NEW)` tránh lỗi self-invocation của `@Transactional`
+- [x] Phục hồi idempotent qua `audit_logs.event_id` (`uq_audit_logs_event_id`) và giữ nguyên `@Immutable` append-only
+- [x] CI/CD `npm audit` (0 critical/high) và Maven Central cache (`_remote.repositories` + `-itr`) hoạt động ổn định
