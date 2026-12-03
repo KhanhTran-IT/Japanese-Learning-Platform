@@ -8516,3 +8516,65 @@ for (Long outboxId : candidateIds) {
 - [x] Dùng `TransactionTemplate(PROPAGATION_REQUIRES_NEW)` tránh lỗi self-invocation của `@Transactional`
 - [x] Phục hồi idempotent qua `audit_logs.event_id` (`uq_audit_logs_event_id`) và giữ nguyên `@Immutable` append-only
 - [x] CI/CD `npm audit` (0 critical/high) và Maven Central cache (`_remote.repositories` + `-itr`) hoạt động ổn định
+
+---
+
+### 03/12/2026 - Tối ưu hóa QuizLearningServiceImpl.getLessonQuizzes với Database-Side Latest-Attempt Projection (#493)
+
+**Tập trung vào:** Loại bỏ truy vấn tải toàn bộ lịch sử `QuizAttempt` lên RAM trong `getLessonQuizzes` bằng projection 1-row-per-quiz tại DB, bổ sung composite index `V26` và kiểm thử trên MariaDB 10.11 với lịch sử làm bài lớn.
+
+---
+
+### 1. Những gì đã học
+
+- **Vấn đề của `findByUserIdAndQuizIdInOrderByStartedAtDesc`**:
+  - Trước đây, `getLessonQuizzes` tải toàn bộ `QuizAttempt` + `JOIN FETCH qa.quiz` của user cho các quiz trong bài học rồi dùng `putIfAbsent(...)` trên Java để giữ 1 bản ghi mới nhất/quiz.
+  - Nếu học viên làm bài hàng trăm lần, độ phức tạp bộ nhớ và I/O là $O(\text{total\_attempts})$, đồng thời thiếu tie-breaker `id DESC` khi 2 lần làm bài có cùng `startedAt`.
+- **Database-Side Latest-Attempt-Per-Quiz Projection (`QuizAttemptRepository`)**:
+  - Thêm [`LatestQuizAttemptProjection`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_quiz/repository/QuizAttemptRepository.java#L41-L65) và `findLatestAttemptsByUserIdAndQuizIds`: chỉ select 5 cột cần thiết (`quizId`, `attemptId`, `status`, `score`, `passed`), lọc tại DB bằng `(MAX(startedAt), MAX(id))` cho từng quiz, trả về đúng 1 dòng/quiz và không hydrate entity `Quiz`.
+- **Composite Index (`V26`)**:
+  - [`V26__add_quiz_attempts_latest_lookup_index.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V26__add_quiz_attempts_latest_lookup_index.sql) tạo `idx_quiz_attempts_user_quiz_started_id` trên `(user_id, quiz_id, started_at DESC, id DESC)`, giúp DB tra cứu `MAX(started_at)` và `MAX(id)` qua index.
+
+---
+
+### 2. Code pattern hay
+
+```sql
+-- V26__add_quiz_attempts_latest_lookup_index.sql
+CREATE INDEX idx_quiz_attempts_user_quiz_started_id
+    ON quiz_attempts (user_id, quiz_id, started_at DESC, id DESC);
+```
+
+```java
+// QuizLearningServiceImpl.java - Chỉ nhận tối đa 1 projection/quiz từ DB
+Map<Long, QuizAttemptRepository.LatestQuizAttemptProjection> latestAttemptMap =
+        attemptRepository.findLatestAttemptsByUserIdAndQuizIds(user.getId(), quizIds)
+                .stream()
+                .collect(Collectors.toMap(
+                        QuizAttemptRepository.LatestQuizAttemptProjection::getQuizId,
+                        p -> p,
+                        (p1, p2) -> p1
+                ));
+```
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- **Mã nguồn & Migration**:
+  - [`V26__add_quiz_attempts_latest_lookup_index.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V26__add_quiz_attempts_latest_lookup_index.sql)
+  - [`QuizAttemptRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_quiz/repository/QuizAttemptRepository.java), [`QuizLearningServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_quiz/service/QuizLearningServiceImpl.java)
+  - [`QuizAttemptRepositoryTest.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_quiz/repository/QuizAttemptRepositoryTest.java), [`QuizPerformanceRegressionTest.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_quiz/service/QuizPerformanceRegressionTest.java), [`QuizDiscoveryMariaDbIT.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/QuizDiscoveryMariaDbIT.java) (gắn vào `ci.yml`).
+- **Kết quả kiểm thử**:
+  - Targeted Quiz Tests: **30/30 passed**.
+  - Full backend test suite (`mvn -f backend/pom.xml test`): **390/390 passed** (`BUILD SUCCESS`).
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Loại bỏ hoàn toàn `findByUserIdAndQuizIdInOrderByStartedAtDesc` khỏi `getLessonQuizzes`
+- [x] Trả về đúng 1 projection/quiz với tie-breaker xác định `(startedAt DESC, id DESC)`
+- [x] Bảo toàn `countAttemptsByUserIdAndQuizIds`, `remainingAttempts`, kiểm tra publication & enrollment
+- [x] Sắp xếp kết quả `QuizDiscoveryRes` xác định theo `Quiz::getId`
+- [x] Bổ sung `V26` composite index và `QuizDiscoveryMariaDbIT` (100 attempts + tied `started_at` + user isolation)
