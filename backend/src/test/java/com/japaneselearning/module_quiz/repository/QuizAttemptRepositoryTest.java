@@ -19,6 +19,7 @@ import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.test.context.ActiveProfiles;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -177,5 +178,66 @@ class QuizAttemptRepositoryTest {
                 QuizAttemptStatus.IN_PROGRESS
         );
         assertThat(secondRunCount).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("findLatestAttemptsByUserIdAndQuizIds returns 1 deterministic row per quiz with id DESC tie-breaker and user isolation")
+    void findLatestAttemptsByUserIdAndQuizIds_returnsOneDeterministicRowPerQuiz() {
+        User otherUser = User.builder()
+                .email("other-repo-" + System.currentTimeMillis() + "@example.com")
+                .passwordHash("password")
+                .fullName("Other User")
+                .status(UserStatus.ACTIVE)
+                .build();
+        em.persist(otherUser);
+
+        Quiz quiz2 = Quiz.builder()
+                .title("Repo Test Quiz 2")
+                .course(quiz.getCourse())
+                .status(QuizStatus.PUBLISHED)
+                .maxAttempts(10)
+                .build();
+        em.persist(quiz2);
+
+        LocalDateTime now = LocalDateTime.now().minusMinutes(10);
+        // Quiz 1: 3 attempts, last two share exact startedAt -> highest ID must win
+        em.persist(QuizAttempt.builder()
+                .user(user).quiz(quiz).attemptNumber(1).status(QuizAttemptStatus.SUBMITTED)
+                .score(BigDecimal.valueOf(40)).passed(false).startedAt(now.minusMinutes(5)).build());
+        em.persist(QuizAttempt.builder()
+                .user(user).quiz(quiz).attemptNumber(2).status(QuizAttemptStatus.SUBMITTED)
+                .score(BigDecimal.valueOf(60)).passed(false).startedAt(now).build());
+        QuizAttempt q1Latest = QuizAttempt.builder()
+                .user(user).quiz(quiz).attemptNumber(3).status(QuizAttemptStatus.SUBMITTED)
+                .score(BigDecimal.valueOf(95)).passed(true).startedAt(now).build();
+        em.persist(q1Latest);
+
+        // Quiz 2: 1 attempt for user
+        QuizAttempt q2Latest = QuizAttempt.builder()
+                .user(user).quiz(quiz2).attemptNumber(1).status(QuizAttemptStatus.IN_PROGRESS)
+                .score(BigDecimal.ZERO).passed(false).startedAt(now.minusMinutes(1)).build();
+        em.persist(q2Latest);
+
+        // Other user's newer attempt on quiz 1 must be isolated
+        em.persist(QuizAttempt.builder()
+                .user(otherUser).quiz(quiz).attemptNumber(1).status(QuizAttemptStatus.SUBMITTED)
+                .score(BigDecimal.valueOf(100)).passed(true).startedAt(now.plusMinutes(10)).build());
+
+        em.flush();
+        em.clear();
+
+        List<QuizAttemptRepository.LatestQuizAttemptProjection> results =
+                quizAttemptRepository.findLatestAttemptsByUserIdAndQuizIds(
+                        user.getId(), List.of(quiz.getId(), quiz2.getId()));
+
+        assertThat(results).hasSize(2);
+        var q1Proj = results.stream().filter(r -> r.getQuizId().equals(quiz.getId())).findFirst().orElseThrow();
+        assertThat(q1Proj.getAttemptId()).isEqualTo(q1Latest.getId());
+        assertThat(q1Proj.getScore()).isEqualByComparingTo(BigDecimal.valueOf(95));
+        assertThat(q1Proj.getPassed()).isTrue();
+
+        var q2Proj = results.stream().filter(r -> r.getQuizId().equals(quiz2.getId())).findFirst().orElseThrow();
+        assertThat(q2Proj.getAttemptId()).isEqualTo(q2Latest.getId());
+        assertThat(q2Proj.getStatus()).isEqualTo(QuizAttemptStatus.IN_PROGRESS);
     }
 }

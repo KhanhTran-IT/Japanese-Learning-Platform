@@ -201,7 +201,7 @@ jobs:
           DB_NAME: "japanese_learning_db"
           DB_USER: "root"
           DB_PASSWORD: "root_ci_password"
-        run: mvn -B -ntp -itr -Daether.connector.http.retryHandler.count=5 test -Dtest=RealMariaDbIntegrationIT,CourseSearchMariaDbIT,AuditOutboxMariaDbConcurrencyIT
+        run: mvn -B -ntp -itr -Daether.connector.http.retryHandler.count=5 test -Dtest=RealMariaDbIntegrationIT,CourseSearchMariaDbIT,AuditOutboxMariaDbConcurrencyIT,QuizDiscoveryMariaDbIT
 
       - name: Publish MariaDB IT Results
         if: always()

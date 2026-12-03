@@ -215,23 +215,22 @@ class QuizPerformanceRegressionTest {
         when(attemptRepository.countAttemptsByUserIdAndQuizIds(student.getId(), expectedQuizIds))
                 .thenReturn(attemptCounts);
 
-        // Batch latest attempts
-        QuizAttempt latestQ1 = QuizAttempt.builder()
-                .id(601L)
-                .quiz(quiz1)
-                .user(student)
-                .status(QuizAttemptStatus.SUBMITTED)
-                .score(BigDecimal.valueOf(85.0))
-                .passed(true)
-                .startedAt(LocalDateTime.now().minusDays(1))
-                .build();
+        // Batch latest attempts (database-side 1-row-per-quiz projection)
+        QuizAttemptRepository.LatestQuizAttemptProjection latestQ1 =
+                mock(QuizAttemptRepository.LatestQuizAttemptProjection.class);
+        when(latestQ1.getQuizId()).thenReturn(101L);
+        when(latestQ1.getAttemptId()).thenReturn(601L);
+        when(latestQ1.getStatus()).thenReturn(QuizAttemptStatus.SUBMITTED);
+        when(latestQ1.getScore()).thenReturn(BigDecimal.valueOf(85.0));
+        when(latestQ1.getPassed()).thenReturn(true);
 
-        when(attemptRepository.findByUserIdAndQuizIdInOrderByStartedAtDesc(student.getId(), expectedQuizIds))
+        when(attemptRepository.findLatestAttemptsByUserIdAndQuizIds(student.getId(), expectedQuizIds))
                 .thenReturn(List.of(latestQ1));
 
         List<QuizDiscoveryRes> result = quizLearningService.getLessonQuizzes(lessonId);
 
         assertThat(result).hasSize(2);
+        verify(attemptRepository, never()).findByUserIdAndQuizIdInOrderByStartedAtDesc(any(), any());
 
         // Quiz 1 assertions
         QuizDiscoveryRes res1 = result.stream().filter(r -> r.getId().equals(101L)).findFirst().orElseThrow();
@@ -249,7 +248,7 @@ class QuizPerformanceRegressionTest {
         // Critical regression check: batch methods called exactly ONCE each, NOT in a loop
         verify(questionRepository, times(1)).countQuestionsByQuizIds(expectedQuizIds);
         verify(attemptRepository, times(1)).countAttemptsByUserIdAndQuizIds(student.getId(), expectedQuizIds);
-        verify(attemptRepository, times(1)).findByUserIdAndQuizIdInOrderByStartedAtDesc(student.getId(), expectedQuizIds);
+        verify(attemptRepository, times(1)).findLatestAttemptsByUserIdAndQuizIds(student.getId(), expectedQuizIds);
 
         // Verify per-quiz non-batch methods were NEVER invoked
         verify(questionRepository, never()).countByQuizId(any());
