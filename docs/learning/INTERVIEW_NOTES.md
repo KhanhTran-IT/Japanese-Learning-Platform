@@ -7240,3 +7240,20 @@ Trả lời:
 Trả lời:
 - Khi `actions/setup-java` khôi phục cache `~/.m2/repository`, các file `_remote.repositories` lưu ID repository từ môi trường trước. Maven 3.9+ (đã bỏ cờ `-llr`) thấy ID khác sẽ gửi hàng trăm request kiểm tra lại lên `repo.maven.apache.org`, gây `429 Too Many Requests`.
 - Xóa `_remote.repositories` sau bước `setup-java` kết hợp `-ntp -itr -Daether.connector.http.retryHandler.count=5` giúp Maven dùng trực tiếp artifact đã cache và chỉ tải những gói thực sự thiếu.
+
+---
+
+## Quiz Discovery Latest-Attempt Optimization
+
+#### Câu 1: Tại sao `findByUserIdAndQuizIdInOrderByStartedAtDesc` trong `getLessonQuizzes` lại là nút cổ chai khi học viên làm bài nhiều lần?
+
+Trả lời:
+- Phương thức này tải toàn bộ các `QuizAttempt` của user cho các quiz trong bài học kèm `JOIN FETCH qa.quiz` lên JVM Heap chỉ để lấy 1 bản ghi mới nhất cho mỗi quiz.
+- Khi học viên có hàng trăm lần làm bài, ứng dụng tốn băng thông DB và bộ nhớ $O(\text{total\_attempts})$ thay vì $O(\text{quiz\_count})$.
+- Thay bằng [`findLatestAttemptsByUserIdAndQuizIds`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_quiz/repository/QuizAttemptRepository.java#L49-L65) trả về `LatestQuizAttemptProjection` (đúng 1 dòng/quiz, không hydrate `Quiz`).
+
+#### Câu 2: Composite index `(user_id, quiz_id, started_at DESC, id DESC)` hỗ trợ truy vấn này như thế nào?
+
+Trả lời:
+- Thứ tự cột `(user_id, quiz_id)` khớp chính xác với điều kiện lọc `WHERE user_id = ? AND quiz_id = ?`.
+- Hai cột tiếp theo `(started_at DESC, id DESC)` giúp engine tìm ngay `MAX(started_at)` và `MAX(id)` (tie-breaker khi trùng timestamp) bằng index lookup thay vì quét toàn bộ các attempt cũ của user.

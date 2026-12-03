@@ -3614,3 +3614,19 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 **Cách fix:**
 1. Tái tạo `frontend/package-lock.json` trong phạm vi semver, loại bỏ 1 critical (`cross-spawn`) và 8 high (`axios`, `vue`, `vite`, `undici`, ...) -> `npm audit --audit-level=high` & `critical` PASS.
 2. Xóa `_remote.repositories` sau `actions/setup-java` và thêm `-ntp -itr -Daether.connector.http.retryHandler.count=5` cho toàn bộ lệnh `mvn` trong `ci.yml` -> 389/389 backend tests PASS.
+
+---
+
+### Bug #088: Unbounded QuizAttempt Loading in QuizLearningServiceImpl.getLessonQuizzes (#493)
+
+- **Ngày phát hiện:** 03/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟡 Medium (Hiệu năng: tải toàn bộ lịch sử `QuizAttempt` + `JOIN FETCH qa.quiz` lên RAM chỉ để lấy 1 attempt mới nhất/quiz)
+- **Thành phần ảnh hưởng:**
+  - [`backend/src/main/java/com/japaneselearning/module_quiz/service/QuizLearningServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_quiz/service/QuizLearningServiceImpl.java)
+  - [`backend/src/main/java/com/japaneselearning/module_quiz/repository/QuizAttemptRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_quiz/repository/QuizAttemptRepository.java)
+
+**Cách fix:**
+1. Tạo [`V26__add_quiz_attempts_latest_lookup_index.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V26__add_quiz_attempts_latest_lookup_index.sql) thêm composite index `(user_id, quiz_id, started_at DESC, id DESC)`.
+2. Thêm `LatestQuizAttemptProjection` và `findLatestAttemptsByUserIdAndQuizIds` trả về 1 dòng/quiz tại DB với tie-breaker `(startedAt DESC, id DESC)`.
+3. Cập nhật `getLessonQuizzes` dùng projection mới + sắp xếp `Quiz::getId` xác định; bổ sung [`QuizDiscoveryMariaDbIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/QuizDiscoveryMariaDbIT.java) -> 30/30 targeted và 390/390 backend tests PASS.

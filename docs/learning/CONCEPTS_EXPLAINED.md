@@ -12263,3 +12263,16 @@ Khi scale backend theo chiều ngang (nhiều pod/container cùng chạy `@Sched
    - Nếu worker bị crash, sau `lease_expires_at` (ví dụ 60 giây), instance khác tự động thu hồi lease.
 2. **Idempotent Recovery (`uq_audit_logs_event_id`)**:
    - Mỗi sự kiện mang theo `event_id` duy nhất (`UUID`) từ lúc khởi tạo `AuditLog` qua `audit_outbox` đến khi phục hồi, kết hợp `UNIQUE (event_id)` trên `audit_logs` để đảm bảo **exact-once** ngay cả khi lease hết hạn giữa lúc mạng chậm.
+
+---
+
+## 258. Database-Side Latest-Per-Group Projection & Composite Index Tie-Breaking 🟢
+
+### Khái niệm là gì?
+
+Khi cần lấy **bản ghi mới nhất cho mỗi nhóm** (ví dụ: lần làm bài mới nhất cho mỗi `quiz_id` của một `user_id`), việc tải toàn bộ lịch sử về Java rồi dùng `Map.putIfAbsent` gây tốn RAM $O(N)$ theo tổng số lần làm bài.
+
+Giải pháp tối ưu ở tầng CSDL gồm:
+1. **Interface Projection**: Chỉ select các cột cần thiết (`quizId`, `attemptId`, `status`, `score`, `passed`), không `JOIN FETCH` entity cha (`Quiz`).
+2. **Correlated `(MAX(startedAt), MAX(id))` Tie-Breaking**: Đảm bảo ngay cả khi 2 attempt có cùng `startedAt`, `MAX(id)` vẫn chọn ra đúng 1 bản ghi xác định.
+3. **Composite Index `(user_id, quiz_id, started_at DESC, id DESC)`**: Giúp MariaDB InnoDB tìm `MAX(started_at)` và `MAX(id)` trực tiếp trên index mà không cần quét toàn bộ lịch sử attempt.
