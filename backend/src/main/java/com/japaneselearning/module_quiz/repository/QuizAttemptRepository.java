@@ -11,6 +11,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -34,6 +35,33 @@ public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, Long> 
     @Query("SELECT qa.quiz.id, COUNT(qa) FROM QuizAttempt qa WHERE qa.user.id = :userId AND qa.quiz.id IN :quizIds GROUP BY qa.quiz.id")
     List<Object[]> countAttemptsByUserIdAndQuizIds(@Param("userId") Long userId, @Param("quizIds") Collection<Long> quizIds);
 
+    interface LatestQuizAttemptProjection {
+        Long getQuizId();
+        Long getAttemptId();
+        QuizAttemptStatus getStatus();
+        BigDecimal getScore();
+        Boolean getPassed();
+    }
+
+    @Query("SELECT qa.quiz.id as quizId, qa.id as attemptId, qa.status as status, qa.score as score, qa.passed as passed " +
+           "FROM QuizAttempt qa " +
+           "WHERE qa.user.id = :userId " +
+           "  AND qa.quiz.id IN :quizIds " +
+           "  AND qa.id = (" +
+           "      SELECT MAX(qa2.id) FROM QuizAttempt qa2 " +
+           "      WHERE qa2.user.id = :userId " +
+           "        AND qa2.quiz.id = qa.quiz.id " +
+           "        AND qa2.startedAt = (" +
+           "            SELECT MAX(qa3.startedAt) FROM QuizAttempt qa3 " +
+           "            WHERE qa3.user.id = :userId " +
+           "              AND qa3.quiz.id = qa.quiz.id" +
+           "        )" +
+           "  )")
+    List<LatestQuizAttemptProjection> findLatestAttemptsByUserIdAndQuizIds(
+            @Param("userId") Long userId,
+            @Param("quizIds") Collection<Long> quizIds);
+
+    @Deprecated(since = "V26", forRemoval = true)
     @Query("SELECT qa FROM QuizAttempt qa JOIN FETCH qa.quiz WHERE qa.user.id = :userId AND qa.quiz.id IN :quizIds ORDER BY qa.startedAt DESC")
     List<QuizAttempt> findByUserIdAndQuizIdInOrderByStartedAtDesc(@Param("userId") Long userId, @Param("quizIds") Collection<Long> quizIds);
 

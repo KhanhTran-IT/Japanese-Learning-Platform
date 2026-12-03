@@ -34,6 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -629,16 +630,21 @@ public class QuizLearningServiceImpl implements QuizLearningService {
                         r -> ((Number) r[1]).longValue()
                 ));
 
-        // Batch fetch latest attempt per quiz (ordered by startedAt DESC)
-        Map<Long, QuizAttempt> latestAttemptMap = new java.util.HashMap<>();
-        for (QuizAttempt qa : attemptRepository.findByUserIdAndQuizIdInOrderByStartedAtDesc(user.getId(), quizIds)) {
-            latestAttemptMap.putIfAbsent(qa.getQuiz().getId(), qa);
-        }
+        // Batch fetch latest attempt per quiz directly from DB (1 row per quiz, deterministic startedAt DESC, id DESC)
+        Map<Long, QuizAttemptRepository.LatestQuizAttemptProjection> latestAttemptMap =
+                attemptRepository.findLatestAttemptsByUserIdAndQuizIds(user.getId(), quizIds)
+                        .stream()
+                        .collect(Collectors.toMap(
+                                QuizAttemptRepository.LatestQuizAttemptProjection::getQuizId,
+                                p -> p,
+                                (p1, p2) -> p1
+                        ));
 
         return validQuizzes.stream()
+                .sorted(Comparator.comparing(Quiz::getId))
                 .map(quiz -> {
                     int questionCount = questionCountMap.getOrDefault(quiz.getId(), 0);
-                    QuizAttempt latestAttempt = latestAttemptMap.get(quiz.getId());
+                    QuizAttemptRepository.LatestQuizAttemptProjection latestAttempt = latestAttemptMap.get(quiz.getId());
 
                     long remainingAttempts = -1; // unlimited
                     if (quiz.getMaxAttempts() != null && quiz.getMaxAttempts() > 0) {
@@ -657,7 +663,7 @@ public class QuizLearningServiceImpl implements QuizLearningService {
                             .passingScore(quiz.getPassingScore())
                             .maxAttempts(quiz.getMaxAttempts())
                             .questionCount(questionCount)
-                            .latestAttemptId(latestAttempt != null ? latestAttempt.getId() : null)
+                            .latestAttemptId(latestAttempt != null ? latestAttempt.getAttemptId() : null)
                             .latestAttemptStatus(latestAttempt != null && latestAttempt.getStatus() != null ? latestAttempt.getStatus().name() : null)
                             .latestScore(latestAttempt != null ? latestAttempt.getScore() : null)
                             .latestPassed(latestAttempt != null ? latestAttempt.getPassed() : null)
