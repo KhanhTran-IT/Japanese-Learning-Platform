@@ -21,4 +21,22 @@ public interface CourseSectionRepository extends JpaRepository<CourseSection, Lo
 
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"course.teacher"})
     Optional<CourseSection> findById(Long id);
+
+    /**
+     * Lightweight projection for curriculum section assembly.
+     */
+    interface SectionCurriculumProjection {
+        Long getId();
+        String getTitle();
+        Integer getSortOrder();
+    }
+
+    @Query("SELECT s.id AS id, s.title AS title, s.sortOrder AS sortOrder " +
+           "FROM CourseSection s " +
+           "WHERE s.course.id = :courseId " +
+           "AND s.status = :status " +
+           "ORDER BY s.sortOrder ASC, s.id ASC")
+    List<SectionCurriculumProjection> findPublishedCurriculumSectionsByCourseId(
+            @Param("courseId") Long courseId,
+            @Param("status") com.japaneselearning.module_course.enums.CourseStatus status);
 }

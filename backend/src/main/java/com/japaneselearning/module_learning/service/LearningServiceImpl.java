@@ -31,6 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -152,55 +153,68 @@ public class LearningServiceImpl implements LearningService {
         Long courseId = context.lesson().getCourse().getId();
         User user = context.user();
 
-        // Repository-level filtering: only published sections and published lessons in published sections
-        List<CourseSection> sections = sectionRepository.findByCourseIdAndStatusOrderBySortOrderAsc(
-                courseId, CourseStatus.PUBLISHED);
+        // Repository-level filtering with lightweight projections: only published sections and published lessons in published sections
+        List<CourseSectionRepository.SectionCurriculumProjection> sections =
+                sectionRepository.findPublishedCurriculumSectionsByCourseId(courseId, CourseStatus.PUBLISHED);
 
-        List<Lesson> publishedLessons = lessonRepository.findByCourseIdAndStatusAndSectionStatusOrderBySortOrderAsc(
-                courseId, CourseStatus.PUBLISHED, CourseStatus.PUBLISHED);
+        List<LessonRepository.LessonCurriculumProjection> publishedLessons =
+                lessonRepository.findPublishedCurriculumLessonsByCourseId(
+                        courseId, CourseStatus.PUBLISHED, CourseStatus.PUBLISHED);
 
-        Map<Long, LessonProgress> progressMap = progressRepository.findByUserIdAndLessonCourseId(user.getId(), courseId)
-                .stream()
-                .collect(Collectors.toMap(p -> p.getLesson().getId(), p -> p));
+        Map<Long, LessonProgressRepository.LessonProgressSummaryProjection> progressMap =
+                progressRepository.findProgressSummariesByUserIdAndCourseId(user.getId(), courseId)
+                        .stream()
+                        .collect(Collectors.toMap(
+                                LessonProgressRepository.LessonProgressSummaryProjection::getLessonId,
+                                p -> p,
+                                (existing, replacement) -> existing
+                        ));
 
-        List<LearningSectionRes> sectionResList = sections.stream().map(section -> {
-            List<LearningLessonItemRes> lessonResList = publishedLessons.stream()
-                    .filter(l -> l.getSection().getId().equals(section.getId()))
-                    .map(l -> {
-                        LessonProgress p = progressMap.get(l.getId());
-                        return LearningLessonItemRes.builder()
-                                .id(l.getId())
-                                .title(l.getTitle())
-                                .sortOrder(l.getSortOrder())
-                                .durationMinutes(l.getDurationMinutes())
-                                .isPreview(l.getIsPreview())
-                                .isCompleted(p != null ? p.getIsCompleted() : false)
-                                .watchedPercent(p != null ? p.getWatchedPercent() : 0.0)
-                                .build();
-                    })
-                    .collect(Collectors.toList());
+        // Group lessons once by sectionId preserving query order (section.sortOrder ASC, section.id ASC, lesson.sortOrder ASC, lesson.id ASC)
+        Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId =
+                publishedLessons.stream()
+                        .collect(Collectors.groupingBy(
+                                LessonRepository.LessonCurriculumProjection::getSectionId
+                        ));
 
-            return LearningSectionRes.builder()
+        List<LearningSectionRes> sectionResList = new ArrayList<>(sections.size());
+        Long previousLessonId = null;
+        Long nextLessonId = null;
+        Long lastSeenLessonId = null;
+        boolean foundCurrent = false;
+
+        for (CourseSectionRepository.SectionCurriculumProjection section : sections) {
+            List<LessonRepository.LessonCurriculumProjection> sectionLessons =
+                    lessonsBySectionId.getOrDefault(section.getId(), List.of());
+
+            List<LearningLessonItemRes> lessonResList = new ArrayList<>(sectionLessons.size());
+            for (LessonRepository.LessonCurriculumProjection l : sectionLessons) {
+                if (foundCurrent && nextLessonId == null) {
+                    nextLessonId = l.getId();
+                } else if (l.getId().equals(lessonId)) {
+                    previousLessonId = lastSeenLessonId;
+                    foundCurrent = true;
+                }
+                lastSeenLessonId = l.getId();
+
+                LessonProgressRepository.LessonProgressSummaryProjection p = progressMap.get(l.getId());
+                lessonResList.add(LearningLessonItemRes.builder()
+                        .id(l.getId())
+                        .title(l.getTitle())
+                        .sortOrder(l.getSortOrder())
+                        .durationMinutes(l.getDurationMinutes())
+                        .isPreview(l.getIsPreview())
+                        .isCompleted(p != null && Boolean.TRUE.equals(p.getIsCompleted()))
+                        .watchedPercent(p != null && p.getWatchedPercent() != null ? p.getWatchedPercent() : 0.0)
+                        .build());
+            }
+
+            sectionResList.add(LearningSectionRes.builder()
                     .id(section.getId())
                     .title(section.getTitle())
                     .sortOrder(section.getSortOrder())
                     .lessons(lessonResList)
-                    .build();
-        }).collect(Collectors.toList());
-
-        Long previousLessonId = null;
-        Long nextLessonId = null;
-
-        for (int i = 0; i < publishedLessons.size(); i++) {
-            if (publishedLessons.get(i).getId().equals(lessonId)) {
-                if (i > 0) {
-                    previousLessonId = publishedLessons.get(i - 1).getId();
-                }
-                if (i < publishedLessons.size() - 1) {
-                    nextLessonId = publishedLessons.get(i + 1).getId();
-                }
-                break;
-            }
+                    .build());
         }
 
         return LearningCurriculumRes.builder()

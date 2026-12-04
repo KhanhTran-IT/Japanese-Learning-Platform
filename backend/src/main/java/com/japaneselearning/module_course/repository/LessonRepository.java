@@ -32,6 +32,30 @@ public interface LessonRepository extends JpaRepository<Lesson, Long> {
             @org.springframework.data.repository.query.Param("lessonStatus") com.japaneselearning.module_course.enums.CourseStatus lessonStatus,
             @org.springframework.data.repository.query.Param("sectionStatus") com.japaneselearning.module_course.enums.CourseStatus sectionStatus);
 
+    /**
+     * Lightweight projection for curriculum lesson assembly, avoiding loading LONGTEXT content.
+     */
+    interface LessonCurriculumProjection {
+        Long getId();
+        Long getSectionId();
+        String getTitle();
+        Integer getSortOrder();
+        Integer getDurationMinutes();
+        Boolean getIsPreview();
+    }
+
+    @Query("SELECT l.id AS id, l.section.id AS sectionId, l.title AS title, " +
+           "l.sortOrder AS sortOrder, l.durationMinutes AS durationMinutes, l.isPreview AS isPreview " +
+           "FROM Lesson l " +
+           "WHERE l.course.id = :courseId " +
+           "AND l.status = :lessonStatus " +
+           "AND l.section.status = :sectionStatus " +
+           "ORDER BY l.section.sortOrder ASC, l.section.id ASC, l.sortOrder ASC, l.id ASC")
+    List<LessonCurriculumProjection> findPublishedCurriculumLessonsByCourseId(
+            @org.springframework.data.repository.query.Param("courseId") Long courseId,
+            @org.springframework.data.repository.query.Param("lessonStatus") com.japaneselearning.module_course.enums.CourseStatus lessonStatus,
+            @org.springframework.data.repository.query.Param("sectionStatus") com.japaneselearning.module_course.enums.CourseStatus sectionStatus);
+
     @EntityGraph(attributePaths = {"section.course.teacher"})
     Optional<Lesson> findById(Long id);
 
