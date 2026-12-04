@@ -20,6 +20,23 @@ public interface LessonProgressRepository extends JpaRepository<LessonProgress, 
 
     List<LessonProgress> findByUserIdAndLessonCourseId(Long userId, Long courseId);
 
+    /**
+     * Lightweight projection for lesson progress summary in curriculum assembly.
+     */
+    interface LessonProgressSummaryProjection {
+        Long getLessonId();
+        Boolean getIsCompleted();
+        Double getWatchedPercent();
+    }
+
+    @Query("SELECT lp.lesson.id AS lessonId, lp.isCompleted AS isCompleted, lp.watchedPercent AS watchedPercent " +
+           "FROM LessonProgress lp " +
+           "WHERE lp.user.id = :userId " +
+           "AND lp.lesson.course.id = :courseId")
+    List<LessonProgressSummaryProjection> findProgressSummariesByUserIdAndCourseId(
+            @Param("userId") Long userId,
+            @Param("courseId") Long courseId);
+
     int countByUserIdAndIsCompletedTrue(Long userId);
 
     int countByUserIdAndLessonCourseIdAndIsCompletedTrue(Long userId, Long courseId);
