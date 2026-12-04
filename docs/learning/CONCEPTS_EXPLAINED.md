@@ -12276,3 +12276,15 @@ Giải pháp tối ưu ở tầng CSDL gồm:
 1. **Interface Projection**: Chỉ select các cột cần thiết (`quizId`, `attemptId`, `status`, `score`, `passed`), không `JOIN FETCH` entity cha (`Quiz`).
 2. **Correlated `(MAX(startedAt), MAX(id))` Tie-Breaking**: Đảm bảo ngay cả khi 2 attempt có cùng `startedAt`, `MAX(id)` vẫn chọn ra đúng 1 bản ghi xác định.
 3. **Composite Index `(user_id, quiz_id, started_at DESC, id DESC)`**: Giúp MariaDB InnoDB tìm `MAX(started_at)` và `MAX(id)` trực tiếp trên index mà không cần quét toàn bộ lịch sử attempt.
+
+
+---
+
+## 259. Lightweight SQL Projections, Single-Pass Grouping Map & Section-Aware Navigation 🟢
+
+### Khái niệm là gì?
+
+Khi lắp ráp cây giáo trình khóa học (`sections` -> `lessons` -> `user progress`) cho khóa học lớn (nhiều chương, hàng trăm bài học):
+1. **Lightweight SQL Projections**: Chỉ select đúng các cột hiển thị ở danh sách giáo trình (`id`, `sectionId`, `title`, `sortOrder`, `durationMinutes`, `isPreview`, `isCompleted`, `watchedPercent`), tránh hydrate toàn bộ entity JPA và đặc biệt tránh đọc cột `LONGTEXT content` của hàng trăm bài học không cần thiết.
+2. **Single-Pass Grouping Map ($O(S + L)$ thay cho $O(S \times L)$)**: Thay vì duyệt toàn bộ danh sách `publishedLessons` cho mỗi `section`, ta nhóm trước một lần bằng `Map<Long, List<LessonCurriculumProjection>>` theo `sectionId` rồi tra cứu $O(1)$ cho từng chương.
+3. **Section-Aware Single-Pass Navigation**: Sắp xếp bài học ngay từ DB theo `(l.section.sortOrder ASC, l.section.id ASC, l.sortOrder ASC, l.id ASC)` và tính `previousLessonId` / `nextLessonId` trong đúng lượt duyệt lắp ráp DTO, giúp tránh nhảy nhầm chương khi các chương đều đánh `sortOrder` từ `1..N`.

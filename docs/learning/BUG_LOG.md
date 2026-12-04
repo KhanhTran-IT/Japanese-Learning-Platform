@@ -3630,3 +3630,23 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 1. Tạo [`V26__add_quiz_attempts_latest_lookup_index.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V26__add_quiz_attempts_latest_lookup_index.sql) thêm composite index `(user_id, quiz_id, started_at DESC, id DESC)`.
 2. Thêm `LatestQuizAttemptProjection` và `findLatestAttemptsByUserIdAndQuizIds` trả về 1 dòng/quiz tại DB với tie-breaker `(startedAt DESC, id DESC)`.
 3. Cập nhật `getLessonQuizzes` dùng projection mới + sắp xếp `Quiz::getId` xác định; bổ sung [`QuizDiscoveryMariaDbIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/QuizDiscoveryMariaDbIT.java) -> 30/30 targeted và 390/390 backend tests PASS.
+
+
+---
+
+### Bug #089: O(S * L) Curriculum Filtering, Heavy Entity Loading & Cross-Section Navigation Bug in LearningServiceImpl.getLessonCurriculum (#496)
+
+- **Ngày phát hiện:** 04/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟡 Medium (Hiệu năng + Logic điều hướng: quét lặp $O(S \times L)$ danh sách bài học, load full `Lesson.content` `LONGTEXT`, và sắp xếp navigation bỏ qua `section.sortOrder`)
+- **Thành phần ảnh hưởng:**
+  - [`backend/src/main/java/com/japaneselearning/module_learning/service/LearningServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_learning/service/LearningServiceImpl.java)
+  - [`backend/src/main/java/com/japaneselearning/module_course/repository/CourseSectionRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseSectionRepository.java)
+  - [`backend/src/main/java/com/japaneselearning/module_course/repository/LessonRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/LessonRepository.java)
+  - [`backend/src/main/java/com/japaneselearning/module_learning/repository/LessonProgressRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_learning/repository/LessonProgressRepository.java)
+
+**Cách fix:**
+1. Thêm 3 lightweight projections (`SectionCurriculumProjection`, `LessonCurriculumProjection`, `LessonProgressSummaryProjection`) tránh load full entity và cột `LONGTEXT content`.
+2. Nhóm bài học 1 lần theo `sectionId` (`Collectors.groupingBy`) thay cho vòng lọc lồng $O(S \times L)$.
+3. Tính `previousLessonId` / `nextLessonId` trong cùng 1 lượt duyệt có thứ tự theo `(section.sortOrder, section.id, lesson.sortOrder, lesson.id)`.
+4. Bổ sung [`LearningServiceImplTest`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_learning/service/LearningServiceImplTest.java) và [`LearningCurriculumPerformanceAndCorrectnessIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_learning/service/LearningCurriculumPerformanceAndCorrectnessIT.java) -> 22/22 targeted và 393/393 backend tests PASS.
