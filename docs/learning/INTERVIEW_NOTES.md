@@ -7257,3 +7257,21 @@ Trả lời:
 Trả lời:
 - Thứ tự cột `(user_id, quiz_id)` khớp chính xác với điều kiện lọc `WHERE user_id = ? AND quiz_id = ?`.
 - Hai cột tiếp theo `(started_at DESC, id DESC)` giúp engine tìm ngay `MAX(started_at)` và `MAX(id)` (tie-breaker khi trùng timestamp) bằng index lookup thay vì quét toàn bộ các attempt cũ của user.
+
+
+---
+
+## Learning Curriculum Assembly Optimization
+
+#### Câu 1: Vì sao `LearningServiceImpl.getLessonCurriculum` cũ bị chậm và tốn bộ nhớ khi khóa học có nhiều chương và nhiều bài học?
+
+Trả lời:
+- Ở tầng DB, code cũ tải full entity `CourseSection`, `Lesson` (bao gồm cột `LONGTEXT content` của toàn bộ bài học trong khóa) và `LessonProgress`.
+- Ở tầng Java, với mỗi section ($S$), code lại gọi `publishedLessons.stream().filter(...)` trên toàn bộ danh sách bài học ($L$), tạo độ phức tạp $O(S \times L)$.
+- Giải pháp: dùng 3 interface projection (`SectionCurriculumProjection`, `LessonCurriculumProjection`, `LessonProgressSummaryProjection`), nhóm `lessonsBySectionId` một lần bằng `Collectors.groupingBy` và duyệt lắp ráp trong $O(S + L)$ với tối đa `<= 6` câu SQL cố định ($O(1)$ query count).
+
+#### Câu 2: Lỗi tiềm ẩn nào về thứ tự `previousLessonId` / `nextLessonId` đã được khắc phục trong đợt tối ưu này?
+
+Trả lời:
+- Query cũ chỉ `ORDER BY l.sortOrder ASC` mà không sắp theo `section.sortOrder` trước. Nếu Chương 1 và Chương 2 đều đánh `sortOrder` bài học là `1, 2, 3...`, danh sách phẳng bị trộn bài giữa các chương khiến nút Previous/Next nhảy sai chương.
+- Query mới [`findPublishedCurriculumLessonsByCourseId`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/LessonRepository.java#L45-L52) sắp xếp `l.section.sortOrder ASC, l.section.id ASC, l.sortOrder ASC, l.id ASC`, và `getLessonCurriculum` tính `previousLessonId` / `nextLessonId` ngay trong 1 vòng lặp theo đúng thứ tự hiển thị của từng section.

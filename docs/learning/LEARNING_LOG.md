@@ -8578,3 +8578,57 @@ Map<Long, QuizAttemptRepository.LatestQuizAttemptProjection> latestAttemptMap =
 - [x] Bảo toàn `countAttemptsByUserIdAndQuizIds`, `remainingAttempts`, kiểm tra publication & enrollment
 - [x] Sắp xếp kết quả `QuizDiscoveryRes` xác định theo `Quiz::getId`
 - [x] Bổ sung `V26` composite index và `QuizDiscoveryMariaDbIT` (100 attempts + tied `started_at` + user isolation)
+
+
+---
+
+### 04/12/2026 - Tối ưu hóa LearningServiceImpl.getLessonCurriculum với Lightweight Projections & Single-Pass Assembly (#496)
+
+### 1. Mục tiêu
+
+- Loại bỏ vòng lọc lồng $O(S \times L)$ khi lắp ráp `LearningCurriculumRes` cho các khóa học lớn có nhiều chương và bài học.
+- Tránh tải full entity (đặc biệt là cột `LONGTEXT content` của `Lesson`) bằng các interface projection nhẹ.
+- Tính `previousLessonId` / `nextLessonId` trong một lượt duyệt có thứ tự theo chương (`section.sortOrder ASC, section.id ASC, lesson.sortOrder ASC, lesson.id ASC`).
+- Bảo toàn toàn bộ rule về publication (`PUBLISHED`), enrollment (`EnrollmentAccessPolicy.ACCESSIBLE_STATUSES` / `isPreview`), tiến độ học viên, và contract DTO.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+#### A. Lightweight SQL Projections cho Curriculum
+- [`CourseSectionRepository.SectionCurriculumProjection`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseSectionRepository.java#L27-L40): chỉ lấy `id`, `title`, `sortOrder`.
+- [`LessonRepository.LessonCurriculumProjection`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/LessonRepository.java#L36-L52): chỉ lấy `id`, `sectionId`, `title`, `sortOrder`, `durationMinutes`, `isPreview`.
+- [`LessonProgressRepository.LessonProgressSummaryProjection`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_learning/repository/LessonProgressRepository.java#L23-L36): chỉ lấy `lessonId`, `isCompleted`, `watchedPercent`.
+
+#### B. Grouping Map + Single-Pass Assembly trong `LearningServiceImpl.getLessonCurriculum`
+```java
+Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId =
+        publishedLessons.stream()
+                .collect(Collectors.groupingBy(
+                        LessonRepository.LessonCurriculumProjection::getSectionId
+                ));
+```
+- Duyệt tuần tự `sections` và tra cứu `lessonsBySectionId.getOrDefault(section.getId(), List.of())` trong $O(S + L)$.
+- Cập nhật `previousLessonId`, `nextLessonId`, `lastSeenLessonId`, `foundCurrent` ngay trong vòng lặp chính, đảm bảo điều hướng chính xác xuyên ranh giới section ngay cả khi các section tái sử dụng `sortOrder` (`1..N`).
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- **Mã nguồn & Test**:
+  - [`CourseSectionRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseSectionRepository.java), [`LessonRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/LessonRepository.java), [`LessonProgressRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_learning/repository/LessonProgressRepository.java), [`LearningServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_learning/service/LearningServiceImpl.java)
+  - [`LearningServiceImplTest.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_learning/service/LearningServiceImplTest.java)
+  - [`LearningCurriculumPerformanceAndCorrectnessIT.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_learning/service/LearningCurriculumPerformanceAndCorrectnessIT.java) (25 published sections, 250 published lessons, draft filtering, Hibernate `Statistics` `<= 6` queries, user progress isolation, preview & enrollment checks)
+- **Kết quả kiểm thử**:
+  - Targeted Learning Tests (`LearningServiceImplTest`, `LearningCurriculumPerformanceAndCorrectnessIT`, `LessonProgressIT`, `LessonProgressRepositoryTest`): **22/22 passed**.
+  - Full backend test suite (`mvn -f backend/pom.xml test`): **393/393 passed** (`BUILD SUCCESS`).
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Thay vòng lọc $O(S \times L)$ bằng grouping map một lần theo `sectionId`
+- [x] Dùng lightweight projections cho `CourseSection`, `Lesson`, `LessonProgress` (không load `LONGTEXT content`)
+- [x] Tính `previousLessonId` / `nextLessonId` trong 1 lượt duyệt có thứ tự theo section và lesson
+- [x] Bảo toàn rule `PUBLISHED`, enrollment (`ACCESSIBLE_STATUSES` / `isPreview`), và DTO contract
+- [x] Xác minh $O(1)$ query count (`<= 6`) qua Hibernate `Statistics` trên khóa học 25 chương / 250 bài học
