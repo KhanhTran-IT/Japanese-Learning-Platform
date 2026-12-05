@@ -7275,3 +7275,20 @@ Trả lời:
 Trả lời:
 - Query cũ chỉ `ORDER BY l.sortOrder ASC` mà không sắp theo `section.sortOrder` trước. Nếu Chương 1 và Chương 2 đều đánh `sortOrder` bài học là `1, 2, 3...`, danh sách phẳng bị trộn bài giữa các chương khiến nút Previous/Next nhảy sai chương.
 - Query mới [`findPublishedCurriculumLessonsByCourseId`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/LessonRepository.java#L45-L52) sắp xếp `l.section.sortOrder ASC, l.section.id ASC, l.sortOrder ASC, l.id ASC`, và `getLessonCurriculum` tính `previousLessonId` / `nextLessonId` ngay trong 1 vòng lặp theo đúng thứ tự hiển thị của từng section.
+
+
+---
+
+## Scheduled Job Hardening & Multi-Instance Coordination
+
+#### Câu 1: Vì sao trong hệ thống multi-instance chỉ nên gắn DB lock cho một số `@Scheduled` job nhất định thay vì tất cả?
+
+Trả lời:
+- Các job dọn dẹp/retention toàn bảng (`token-cleanup`, `payment-retention`, `audit-outbox-cleanup`) cần chạy **đúng 1 lần trên toàn cụm** để tránh nhiều node cùng quét và khóa bảng.
+- Ngược lại, `InMemoryRateLimiterService.evictStaleKeys()` dọn `ConcurrentHashMap` cục bộ của từng JVM — nếu dùng DB lock, các node khác sẽ bị bỏ qua và rò rỉ bộ nhớ. Còn `AuditOutboxService.processPendingOutboxEvents()` (per-row lease) và `QuizAttemptScheduler` (atomic conditional `UPDATE`) đã an toàn khi chạy song song nhiều node.
+
+#### Câu 2: Vì sao `ScheduledJobLock` phải implement `Persistable<String>` và lock acquire/release phải chạy trong `REQUIRES_NEW`?
+
+Trả lời:
+- `ScheduledJobLock` dùng khóa chính gán tay (`jobName` là `String`), không có `@GeneratedValue`. Nếu không implement `Persistable<String>`, `SimpleJpaRepository.save()` coi `isNew() == false` và gọi `em.merge()`, khiến 2 node race insert cùng lúc có thể `SELECT` rồi `UPDATE` đè lên nhau thay vì ném `DataIntegrityViolationException`.
+- Tách acquire và release vào `PROPAGATION_REQUIRES_NEW` giúp transaction trên `scheduled_job_locks` commit ngay lập tức trước khi job chạy, không giữ row lock DB suốt thời gian thực thi job.

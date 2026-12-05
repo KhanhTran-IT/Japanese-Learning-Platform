@@ -12288,3 +12288,15 @@ Khi lắp ráp cây giáo trình khóa học (`sections` -> `lessons` -> `user p
 1. **Lightweight SQL Projections**: Chỉ select đúng các cột hiển thị ở danh sách giáo trình (`id`, `sectionId`, `title`, `sortOrder`, `durationMinutes`, `isPreview`, `isCompleted`, `watchedPercent`), tránh hydrate toàn bộ entity JPA và đặc biệt tránh đọc cột `LONGTEXT content` của hàng trăm bài học không cần thiết.
 2. **Single-Pass Grouping Map ($O(S + L)$ thay cho $O(S \times L)$)**: Thay vì duyệt toàn bộ danh sách `publishedLessons` cho mỗi `section`, ta nhóm trước một lần bằng `Map<Long, List<LessonCurriculumProjection>>` theo `sectionId` rồi tra cứu $O(1)$ cho từng chương.
 3. **Section-Aware Single-Pass Navigation**: Sắp xếp bài học ngay từ DB theo `(l.section.sortOrder ASC, l.section.id ASC, l.sortOrder ASC, l.id ASC)` và tính `previousLessonId` / `nextLessonId` trong đúng lượt duyệt lắp ráp DTO, giúp tránh nhảy nhầm chương khi các chương đều đánh `sortOrder` từ `1..N`.
+
+
+---
+
+## 260. Bounded TaskScheduler Pool & Selective DB-Backed Job Coordination 🟢
+
+### Khái niệm là gì?
+
+1. **Bounded `ThreadPoolTaskScheduler`**: Mặc định Spring Boot chỉ cấp **1 thread** cho tất cả `@Scheduled` jobs. Khi có nhiều job chạy định kỳ, một job chậm sẽ chặn toàn bộ các job khác. Cấu hình `ThreadPoolTaskScheduler` với `poolSize` giới hạn an toàn (`[2, 16]`), `waitForTasksToCompleteOnShutdown = true`, `ErrorHandler`, và Micrometer `ExecutorServiceMetrics` giúp cô lập job, tránh OOM thread, và đảm bảo graceful shutdown.
+2. **Selective DB-Backed Coordination (`scheduled_job_locks`)**: Không phải mọi `@Scheduled` job đều nên dùng global lock:
+   - **Singleton toàn cụm** (`token-cleanup`, `payment-retention`, `audit-outbox-cleanup`): dùng DB lease (`REQUIRES_NEW` acquire/release) để chỉ 1 instance thực thi mỗi chu kỳ, tránh lock contention khi nhiều instance chạy bulk `DELETE`/`UPDATE` cùng lúc.
+   - **Đã có concurrency control riêng / local JVM**: giữ nguyên không bọc global lock (`audit-outbox-poll` dùng per-row lease, `quiz-expiration` dùng atomic conditional `UPDATE`, `rate-limit-eviction` dọn cache cục bộ trên từng JVM).
