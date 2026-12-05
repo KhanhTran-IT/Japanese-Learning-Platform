@@ -3650,3 +3650,22 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 2. Nhóm bài học 1 lần theo `sectionId` (`Collectors.groupingBy`) thay cho vòng lọc lồng $O(S \times L)$.
 3. Tính `previousLessonId` / `nextLessonId` trong cùng 1 lượt duyệt có thứ tự theo `(section.sortOrder, section.id, lesson.sortOrder, lesson.id)`.
 4. Bổ sung [`LearningServiceImplTest`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_learning/service/LearningServiceImplTest.java) và [`LearningCurriculumPerformanceAndCorrectnessIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_learning/service/LearningCurriculumPerformanceAndCorrectnessIT.java) -> 22/22 targeted và 393/393 backend tests PASS.
+
+
+---
+
+### Bug #090: Single-Threaded Default Scheduler Pool & Uncoordinated Cluster-Wide Cleanup Jobs (#499)
+
+- **Ngày phát hiện:** 05/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟠 High (Hiệu năng + Vận hành multi-instance: `@EnableScheduling` trùng lặp dùng pool 1 thread mặc định của Spring, thiếu shutdown drain, thiếu DB lock cho các job dọn dẹp toàn bảng)
+- **Thành phần ảnh hưởng:**
+  - [`SchedulerConfig.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/scheduling/SchedulerConfig.java)
+  - [`ScheduledJobCoordinator.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/scheduling/ScheduledJobCoordinator.java)
+  - [`TokenCleanupScheduler.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_auth/service/TokenCleanupScheduler.java), [`PaymentRetentionScheduler.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/scheduler/PaymentRetentionScheduler.java), [`AuditOutboxService.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditOutboxService.java)
+
+**Cách fix:**
+1. Tập trung `@EnableScheduling` vào `SchedulerConfig` với `ThreadPoolTaskScheduler` bounded (`poolSize` 2..16, `awaitTerminationSeconds` 5..120, `waitForTasksToCompleteOnShutdown = true`, `ErrorHandler`, `ExecutorServiceMetrics`).
+2. Tạo [`V27__create_scheduled_job_locks_table.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V27__create_scheduled_job_locks_table.sql) + `ScheduledJobCoordinator` (`REQUIRES_NEW` lease) chỉ khóa các job singleton toàn cụm (`token-cleanup`, `payment-retention`, `audit-outbox-cleanup`).
+3. Giữ nguyên cơ chế không khóa toàn cục cho `audit-outbox-poll` (per-row lease), `quiz-expiration` (atomic conditional `UPDATE`), và `rate-limit-eviction` (local JVM).
+4. Bổ sung [`SchedulerConfigTest`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/common/scheduling/SchedulerConfigTest.java) & [`ScheduledJobCoordinationIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/common/scheduling/ScheduledJobCoordinationIT.java) -> 7/7 targeted và 394/394 backend tests PASS.

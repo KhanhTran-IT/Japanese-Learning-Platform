@@ -8632,3 +8632,44 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Tính `previousLessonId` / `nextLessonId` trong 1 lượt duyệt có thứ tự theo section và lesson
 - [x] Bảo toàn rule `PUBLISHED`, enrollment (`ACCESSIBLE_STATUSES` / `isPreview`), và DTO contract
 - [x] Xác minh $O(1)$ query count (`<= 6`) qua Hibernate `Statistics` trên khóa học 25 chương / 250 bài học
+
+
+---
+
+### 05/12/2026 - Audit & Harden Spring Scheduled Jobs với Bounded Pool, Metrics & DB Lock Coordination (#499)
+
+### 1. Mục tiêu
+
+- Thay thế single-threaded scheduler mặc định của Spring bằng `ThreadPoolTaskScheduler` có giới hạn an toàn, `ErrorHandler`, graceful shutdown và Prometheus metrics.
+- Thêm DB-backed coordination (`scheduled_job_locks`) **chỉ** cho các job singleton toàn cụm, bảo toàn idempotency, transaction boundaries và cron config hiện có.
+- Bổ sung integration test cho multi-instance race, overlap, failure lock release và expired lease recovery.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+#### A. [`SchedulerConfig`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/scheduling/SchedulerConfig.java) & Graceful Shutdown
+- Tập trung `@EnableScheduling` tại `SchedulerConfig`, clamp `poolSize` `[2, 16]` (mặc định `4`) và `awaitTerminationSeconds` `[5, 120]` (mặc định `30`).
+- Bật `server.shutdown: graceful` và `spring.lifecycle.timeout-per-shutdown-phase: 35s` trong `application.yml`.
+- Theo dõi pool qua `ExecutorServiceMetrics` (`app.scheduler.pool`) và job outcome/duration qua [`ObservabilityMetrics.recordScheduledJobExecution`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/observability/ObservabilityMetrics.java#L407-L445).
+
+#### B. [`ScheduledJobCoordinator`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/scheduling/ScheduledJobCoordinator.java) & `V27`
+- [`V27__create_scheduled_job_locks_table.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V27__create_scheduled_job_locks_table.sql) tạo bảng `scheduled_job_locks`.
+- `ScheduledJobLock` implement `Persistable<String>` để `saveAndFlush` luôn `INSERT` khi khởi tạo row mới.
+- `runWithLock` dùng `REQUIRES_NEW` để acquire trước và release sau khi job chạy xong (hoặc nhả lock ngay lập tức nếu job throw exception để node khác phục hồi).
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- **Targeted Tests**: [`SchedulerConfigTest`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/common/scheduling/SchedulerConfigTest.java) & [`ScheduledJobCoordinationIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/common/scheduling/ScheduledJobCoordinationIT.java) (**7/7 passed**).
+- **Full Backend Suite** (`mvn -f backend/pom.xml test`): **394/394 passed** (`BUILD SUCCESS`).
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Explicit bounded `ThreadPoolTaskScheduler` với `waitForTasksToCompleteOnShutdown = true`, `ErrorHandler` và pool metrics
+- [x] DB lock coordination chỉ áp dụng cho `token-cleanup`, `payment-retention`, `audit-outbox-cleanup`
+- [x] Giữ nguyên `audit-outbox-poll` (per-row lease), `quiz-expiration` (atomic conditional update), `rate-limit-eviction` (local JVM)
+- [x] Integration tests cho multi-instance race, overlap, failure recovery và expired lease
