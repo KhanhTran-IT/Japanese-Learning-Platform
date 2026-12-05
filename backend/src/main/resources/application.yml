@@ -1,5 +1,6 @@
 server:
   port: 8080
+  shutdown: graceful
   forward-headers-strategy: framework
   max-http-request-header-size: 16KB
   tomcat:
@@ -9,6 +10,8 @@ server:
 spring:
   application:
     name: japanese-learning-api
+  lifecycle:
+    timeout-per-shutdown-phase: 35s
   servlet:
     multipart:
       max-file-size: 100MB
@@ -55,6 +58,9 @@ management:
 
 # Common App properties
 app:
+  scheduling:
+    pool-size: 4
+    await-termination-seconds: 30
   monitoring:
     secret: ${APP_MONITORING_SECRET:dev-monitoring-secret-key-32chars-min!}
   admin:

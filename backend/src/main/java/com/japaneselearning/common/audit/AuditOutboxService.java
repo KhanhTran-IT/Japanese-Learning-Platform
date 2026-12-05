@@ -1,6 +1,7 @@
 package com.japaneselearning.common.audit;
 
 import com.japaneselearning.common.observability.ObservabilityMetrics;
+import com.japaneselearning.common.scheduling.ScheduledJobCoordinator;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
@@ -16,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -45,6 +47,12 @@ public class AuditOutboxService {
     private final Clock clock;
     private final TransactionTemplate requiresNewTxTemplate;
     private final String instanceId;
+    private ScheduledJobCoordinator jobCoordinator;
+
+    @Autowired(required = false)
+    public void setJobCoordinator(ScheduledJobCoordinator jobCoordinator) {
+        this.jobCoordinator = jobCoordinator;
+    }
 
     @Autowired
     public AuditOutboxService(
@@ -160,6 +168,14 @@ public class AuditOutboxService {
 
     @Scheduled(fixedDelayString = "${app.audit.outbox.poll-interval-ms:5000}")
     public void processPendingOutboxEvents() {
+        if (jobCoordinator == null) {
+            doProcessPendingOutboxEvents();
+            return;
+        }
+        jobCoordinator.recordLocalExecution("audit-outbox-poll", this::doProcessPendingOutboxEvents);
+    }
+
+    private void doProcessPendingOutboxEvents() {
         LocalDateTime now = LocalDateTime.now(clock);
         List<Long> candidateIds = outboxRepository.findClaimableOutboxIds(
                 AuditOutboxStatus.PENDING, now, PageRequest.of(0, DEFAULT_BATCH_SIZE));
@@ -279,10 +295,23 @@ public class AuditOutboxService {
     }
 
     @Scheduled(cron = "${app.audit.outbox.cleanup-cron:0 30 3 * * ?}")
-    @Transactional
     public int purgeProcessedOutboxEvents() {
+        if (jobCoordinator == null) {
+            return doPurgeProcessedOutboxEvents();
+        }
+        return jobCoordinator.runWithLock(
+                        "audit-outbox-cleanup",
+                        Duration.ofMinutes(15),
+                        Duration.ofSeconds(30),
+                        this::doPurgeProcessedOutboxEvents)
+                .orElse(0);
+    }
+
+    private int doPurgeProcessedOutboxEvents() {
         LocalDateTime cutoff = LocalDateTime.now(clock).minusDays(PROCESSED_RETENTION_DAYS);
-        return outboxRepository.deleteProcessedOlderThan(AuditOutboxStatus.PROCESSED, cutoff);
+        Integer deleted = executeInRequiresNew(
+                () -> outboxRepository.deleteProcessedOlderThan(AuditOutboxStatus.PROCESSED, cutoff));
+        return deleted != null ? deleted : 0;
     }
 
     private static String truncate(String value, int maxLen) {

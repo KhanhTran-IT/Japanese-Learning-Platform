@@ -1,5 +1,6 @@
 package com.japaneselearning.module_quiz.scheduler;
 
+import com.japaneselearning.common.scheduling.ScheduledJobCoordinator;
 import com.japaneselearning.module_quiz.enums.QuizAttemptStatus;
 import com.japaneselearning.module_quiz.repository.QuizAttemptRepository;
 import lombok.extern.slf4j.Slf4j;
@@ -18,17 +19,28 @@ import java.util.List;
 @Slf4j
 public class QuizAttemptScheduler {
 
+    public static final String JOB_NAME = "quiz-expiration";
+
     private final QuizAttemptRepository quizAttemptRepository;
     private final Clock clock;
+    private final ScheduledJobCoordinator jobCoordinator;
 
     public QuizAttemptScheduler(QuizAttemptRepository quizAttemptRepository) {
-        this(quizAttemptRepository, Clock.systemUTC());
+        this(quizAttemptRepository, Clock.systemUTC(), null);
+    }
+
+    public QuizAttemptScheduler(QuizAttemptRepository quizAttemptRepository, Clock clock) {
+        this(quizAttemptRepository, clock, null);
     }
 
     @Autowired
-    public QuizAttemptScheduler(QuizAttemptRepository quizAttemptRepository, Clock clock) {
+    public QuizAttemptScheduler(
+            QuizAttemptRepository quizAttemptRepository,
+            Clock clock,
+            @Autowired(required = false) ScheduledJobCoordinator jobCoordinator) {
         this.quizAttemptRepository = quizAttemptRepository;
         this.clock = clock != null ? clock : Clock.systemUTC();
+        this.jobCoordinator = jobCoordinator;
     }
 
     @Value("${app.quiz.grace-period-minutes:5}")
@@ -57,6 +69,13 @@ public class QuizAttemptScheduler {
     @Scheduled(cron = "${app.quiz.expiration-cron:0 * * * * *}")
     @Transactional
     public int expireStaleQuizAttempts() {
+        if (jobCoordinator == null) {
+            return doExpireStaleQuizAttempts();
+        }
+        return jobCoordinator.recordLocalExecution(JOB_NAME, this::doExpireStaleQuizAttempts);
+    }
+
+    private int doExpireStaleQuizAttempts() {
         LocalDateTime cutoff = LocalDateTime.now(clock).minusMinutes(gracePeriodMinutes);
         int effectiveBatchSize = Math.max(1, Math.min(batchSize, 500));
         int effectiveMaxBatches = Math.max(1, maxBatches);

@@ -3,7 +3,8 @@ package com.japaneselearning.common.security;
 import com.japaneselearning.common.exception.AppException;
 import com.japaneselearning.common.exception.ErrorCode;
 import com.japaneselearning.common.observability.ObservabilityMetrics;
-import lombok.RequiredArgsConstructor;
+import com.japaneselearning.common.scheduling.ScheduledJobCoordinator;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -28,18 +29,29 @@ import java.util.concurrent.ConcurrentLinkedDeque;
 @Profile("!prod")
 public class InMemoryRateLimiterService implements RateLimiterService {
 
+    public static final String EVICTION_JOB_NAME = "rate-limit-eviction";
+
     private final ObservabilityMetrics observabilityMetrics;
     private final Clock clock;
+    private final ScheduledJobCoordinator jobCoordinator;
     private final ConcurrentHashMap<String, Deque<Instant>> attemptsCache = new ConcurrentHashMap<>();
 
     public InMemoryRateLimiterService(ObservabilityMetrics observabilityMetrics) {
-        this(observabilityMetrics, Clock.systemUTC());
+        this(observabilityMetrics, Clock.systemUTC(), null);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public InMemoryRateLimiterService(ObservabilityMetrics observabilityMetrics, Clock clock) {
+        this(observabilityMetrics, clock, null);
+    }
+
+    @Autowired
+    public InMemoryRateLimiterService(
+            ObservabilityMetrics observabilityMetrics,
+            Clock clock,
+            @Autowired(required = false) ScheduledJobCoordinator jobCoordinator) {
         this.observabilityMetrics = observabilityMetrics;
         this.clock = clock != null ? clock : Clock.systemUTC();
+        this.jobCoordinator = jobCoordinator;
     }
 
     @Value("${app.rate-limit.login.max-attempts-per-ip:20}")
@@ -114,10 +126,18 @@ public class InMemoryRateLimiterService implements RateLimiterService {
 
     /**
      * Evicts stale keys to prevent memory leak (OOM).
-     * Runs every hour.
+     * Local JVM-only job; runs every hour on each instance.
      */
-    @Scheduled(fixedRate = 3600000)
+    @Scheduled(fixedRateString = "${app.rate-limit.eviction-interval-ms:3600000}")
     public void evictStaleKeys() {
+        if (jobCoordinator == null) {
+            doEvictStaleKeys();
+            return;
+        }
+        jobCoordinator.recordLocalExecution(EVICTION_JOB_NAME, this::doEvictStaleKeys);
+    }
+
+    private void doEvictStaleKeys() {
         int maxWindowMinutes = Math.max(loginWindow, refreshWindow);
         Instant windowStart = clock.instant().minusSeconds(maxWindowMinutes * 60L);
 
