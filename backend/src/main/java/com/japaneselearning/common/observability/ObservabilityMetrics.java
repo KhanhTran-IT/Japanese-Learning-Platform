@@ -399,4 +399,51 @@ public class ObservabilityMetrics {
                 .register(meterRegistry)
                 .increment();
     }
+
+    // ==========================================
+    // SCHEDULED JOB METRICS
+    // ==========================================
+
+    public void recordScheduledJobExecution(String jobName, String outcome, long durationMs) {
+        String safeJob = normalizeScheduledJobName(jobName);
+        String safeOutcome = normalizeScheduledOutcome(outcome);
+
+        Counter.builder("app.scheduler.job.executions")
+                .description("Scheduled job execution outcomes")
+                .tag("job", safeJob)
+                .tag("outcome", safeOutcome)
+                .register(meterRegistry)
+                .increment();
+
+        if (durationMs >= 0) {
+            Timer.builder("app.scheduler.job.duration")
+                    .description("Scheduled job execution duration")
+                    .tag("job", safeJob)
+                    .tag("outcome", safeOutcome)
+                    .register(meterRegistry)
+                    .record(durationMs, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    private static String normalizeScheduledJobName(String jobName) {
+        if (jobName == null || jobName.isBlank()) {
+            return "other";
+        }
+        return switch (jobName.trim().toLowerCase()) {
+            case "token-cleanup", "audit-outbox-cleanup", "audit-outbox-poll",
+                 "payment-retention", "quiz-expiration", "rate-limit-eviction", "uncaught" ->
+                    jobName.trim().toLowerCase();
+            default -> "other";
+        };
+    }
+
+    private static String normalizeScheduledOutcome(String outcome) {
+        if (outcome == null || outcome.isBlank()) {
+            return "other";
+        }
+        return switch (outcome.trim().toLowerCase()) {
+            case "success", "skipped_lock_held", "failure" -> outcome.trim().toLowerCase();
+            default -> "other";
+        };
+    }
 }

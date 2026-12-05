@@ -64,6 +64,9 @@ springdoc:
 
 # App custom properties
 app:
+  scheduling:
+    pool-size: ${APP_SCHEDULING_POOL_SIZE:4}
+    await-termination-seconds: ${APP_SCHEDULING_AWAIT_TERMINATION_SECONDS:30}
   monitoring:
     secret: ${APP_MONITORING_SECRET}
   admin:
