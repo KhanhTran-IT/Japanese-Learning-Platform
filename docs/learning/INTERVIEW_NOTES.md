@@ -7292,3 +7292,20 @@ Trả lời:
 Trả lời:
 - `ScheduledJobLock` dùng khóa chính gán tay (`jobName` là `String`), không có `@GeneratedValue`. Nếu không implement `Persistable<String>`, `SimpleJpaRepository.save()` coi `isNew() == false` và gọi `em.merge()`, khiến 2 node race insert cùng lúc có thể `SELECT` rồi `UPDATE` đè lên nhau thay vì ném `DataIntegrityViolationException`.
 - Tách acquire và release vào `PROPAGATION_REQUIRES_NEW` giúp transaction trên `scheduled_job_locks` commit ngay lập tức trước khi job chạy, không giữ row lock DB suốt thời gian thực thi job.
+
+
+---
+
+## Frontend Dashboard Resilience & Stale Response Protection
+
+#### Câu 1: Vì sao `AbortController` đơn thuần là chưa đủ nếu muốn chống stale response ghi đè dữ liệu mới?
+
+Trả lời:
+- `AbortController.abort()` hủy HTTP request ở tầng Axios/XHR, nhưng trong thực tế (hoặc khi response đã về tới microtask queue, hoặc trong unit test với mock service không kiểm tra `signal`), promise cũ vẫn có thể resolve/reject sau khi request mới đã chạy.
+- Kết hợp thêm **monotonic sequence counter (`seq`)** cho từng section (`if (isUnmounted || requestId !== tracker.seq) return`) đảm bảo tuyệt đối không có response/lỗi cũ nào ghi đè state mới hoặc tắt nhầm `loading` của request đang chạy.
+
+#### Câu 2: Vì sao phải tách riêng `progressState`, `coursesState`, `attemptsState` thay vì dùng `Promise.all`?
+
+Trả lời:
+- Với `Promise.all`, chỉ cần `getDashboardProgress()` lỗi thì toàn bộ danh sách khóa học và quiz gần đây đều bị ẩn sau màn hình lỗi chung.
+- Tách state độc lập giúp giữ nguyên phần giao diện khỏe mạnh, cho phép người dùng bấm **Thử lại** đúng API bị lỗi mà không phải gọi lại các API đã thành công.

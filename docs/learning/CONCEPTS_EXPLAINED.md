@@ -12300,3 +12300,17 @@ Khi lắp ráp cây giáo trình khóa học (`sections` -> `lessons` -> `user p
 2. **Selective DB-Backed Coordination (`scheduled_job_locks`)**: Không phải mọi `@Scheduled` job đều nên dùng global lock:
    - **Singleton toàn cụm** (`token-cleanup`, `payment-retention`, `audit-outbox-cleanup`): dùng DB lease (`REQUIRES_NEW` acquire/release) để chỉ 1 instance thực thi mỗi chu kỳ, tránh lock contention khi nhiều instance chạy bulk `DELETE`/`UPDATE` cùng lúc.
    - **Đã có concurrency control riêng / local JVM**: giữ nguyên không bọc global lock (`audit-outbox-poll` dùng per-row lease, `quiz-expiration` dùng atomic conditional `UPDATE`, `rate-limit-eviction` dọn cache cục bộ trên từng JVM).
+
+
+---
+
+## 261. Independent Section States, AbortController & Request Sequence Guard (Frontend) 🟢
+
+### Khái niệm là gì?
+
+Khi một trang dashboard gọi nhiều API độc lập (`progress`, `courses`, `quizAttempts`):
+1. **Independent Section States**: Thay vì `Promise.all` + 1 biến `isLoading`/`errorMsg` chung (all-or-nothing), mỗi section giữ `{ loading, error, data }` riêng để lỗi ở 1 API không làm mất dữ liệu các phần còn lại và cho phép retry cục bộ.
+2. **Request Sequence Guard (`seq`) + `AbortController`**:
+   - Mỗi lần gọi API của một section sẽ `abort()` request cũ, tăng `seq`, và chỉ cập nhật state nếu `requestId === tracker.seq && !isUnmounted && !signal.aborted`.
+   - Khi component unmount (`onBeforeUnmount`), tăng `seq` và `abort()` toàn bộ `AbortController` để tránh memory leak, lỗi sau unmount, hoặc response cũ ghi đè dữ liệu mới.
+3. **Explicit Business Code Check (`code === 1000`)**: Luôn kiểm tra `isApiSuccess(response)` trước khi đọc `result`; nếu `code !== 1000` phải hiển thị lỗi thay vì để mảng rỗng mặc định gây hiểu nhầm là empty state.

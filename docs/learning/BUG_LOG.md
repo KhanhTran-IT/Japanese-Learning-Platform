@@ -3669,3 +3669,22 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 2. Tạo [`V27__create_scheduled_job_locks_table.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V27__create_scheduled_job_locks_table.sql) + `ScheduledJobCoordinator` (`REQUIRES_NEW` lease) chỉ khóa các job singleton toàn cụm (`token-cleanup`, `payment-retention`, `audit-outbox-cleanup`).
 3. Giữ nguyên cơ chế không khóa toàn cục cho `audit-outbox-poll` (per-row lease), `quiz-expiration` (atomic conditional `UPDATE`), và `rate-limit-eviction` (local JVM).
 4. Bổ sung [`SchedulerConfigTest`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/common/scheduling/SchedulerConfigTest.java) & [`ScheduledJobCoordinationIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/common/scheduling/ScheduledJobCoordinationIT.java) -> 7/7 targeted và 394/394 backend tests PASS.
+
+
+---
+
+### Bug #091: All-or-Nothing Loading, Silent Non-Success Codes & Stale Race in StudentDashboardPage.vue (#502)
+
+- **Ngày phát hiện:** 06/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟠 High (UX + Độ tin cậy: 1 API lỗi làm sập toàn bộ dashboard; `code !== 1000` bị bỏ qua thành empty state; không hủy/bỏ qua response đến muộn khi unmount hoặc retry)
+- **Thành phần ảnh hưởng:**
+  - [`StudentDashboardPage.vue`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/student/StudentDashboardPage.vue)
+  - [`student.service.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/student.service.js)
+  - [`quiz.service.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/quiz.service.js)
+
+**Cách fix:**
+1. Tách `progressState`, `coursesState`, `attemptsState` độc lập kèm nút **Thử lại** riêng cho từng section.
+2. Kiểm tra `isApiSuccess(response)` (`code === 1000`) rõ ràng; hiển thị `response?.data?.message` khi `code !== 1000` thay vì rơi vào empty state.
+3. Dùng `seq` counter + `AbortController` cho mỗi section (`onBeforeUnmount` hủy mọi request đang chạy) và truyền tiếp `{ signal }` qua `StudentService` / `QuizService`.
+4. Bổ sung [`StudentDashboardPage.spec.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/student/StudentDashboardPage.spec.js) -> 21/21 targeted và 203/203 frontend tests PASS, `vite build` PASS.
