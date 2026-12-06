@@ -8,9 +8,12 @@ export const StudentService = {
   /**
    * GET /api/users/me/progress
    * Trả về tổng quan tiến độ: totalEnrolledCourses, totalCompletedLessons, overallProgressPercent
+   * @param {Object} [config] - Optional Axios request config (e.g. { signal })
    */
-  getDashboardProgress() {
-    return api.get('/users/me/progress')
+  getDashboardProgress(config) {
+    return config !== undefined
+      ? api.get('/users/me/progress', config)
+      : api.get('/users/me/progress')
   },
 
   /**
@@ -19,10 +22,13 @@ export const StudentService = {
    * Khi truyền params ({ page, size }), tự động gọi endpoint phân trang và adapt PageResponse
    * để giữ tương thích ngược với các component hiện tại dùng mảng.
    * @param {Object} [params] - { page: 0, size: 20 }
+   * @param {Object} [config] - Optional Axios request config (e.g. { signal })
    */
-  async getMyCourses(params) {
+  async getMyCourses(params, config) {
     if (params === undefined) {
-      return api.get('/users/me/courses')
+      return config !== undefined
+        ? api.get('/users/me/courses', config)
+        : api.get('/users/me/courses')
     }
 
     const safePage = (typeof params.page === 'number' && Number.isInteger(params.page) && params.page >= 0)
@@ -32,9 +38,11 @@ export const StudentService = {
       ? Math.min(params.size, 100)
       : 20
 
-    const response = await api.get('/users/me/courses/paged', {
-      params: { page: safePage, size: safeSize }
-    })
+    const requestConfig = config !== undefined
+      ? { ...config, params: { page: safePage, size: safeSize } }
+      : { params: { page: safePage, size: safeSize } }
+
+    const response = await api.get('/users/me/courses/paged', requestConfig)
 
     if (response?.data?.result && !Array.isArray(response.data.result) && Array.isArray(response.data.result.data)) {
       const pageData = response.data.result
