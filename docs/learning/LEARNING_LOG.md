@@ -8673,3 +8673,39 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] DB lock coordination chỉ áp dụng cho `token-cleanup`, `payment-retention`, `audit-outbox-cleanup`
 - [x] Giữ nguyên `audit-outbox-poll` (per-row lease), `quiz-expiration` (atomic conditional update), `rate-limit-eviction` (local JVM)
 - [x] Integration tests cho multi-instance race, overlap, failure recovery và expired lease
+
+
+---
+
+### 06/12/2026 - Harden StudentDashboardPage trước Partial, Non-Success & Stale API Responses (#502)
+
+### 1. Mục tiêu
+
+- Loại bỏ hành vi all-or-nothing trên [`StudentDashboardPage.vue`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/student/StudentDashboardPage.vue) bằng state độc lập cho từng section.
+- Xử lý rõ ràng `code !== 1000`, chống out-of-order stale response ghi đè dữ liệu mới và hủy request khi unmount.
+- Bổ sung Vitest tests cho partial failures, retries, stale responses, unmount cancellation và empty states.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- **Section-level state**: `progressState`, `coursesState`, `attemptsState` mỗi phần có `{ loading, error, data }` và nút retry riêng (`loadProgress`, `loadCourses`, `loadAttempts`).
+- **Stale & Unmount protection**: `runSectionLoad` dùng `AbortController` + `seq` counter cho từng section; `onBeforeUnmount` tăng `seq` và gọi `.abort()` toàn bộ.
+- **Backward-compatible service config**: [`StudentService`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/student.service.js) và [`QuizService`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/quiz.service.js) nhận thêm `config` tùy chọn (`{ signal }`) mà không phá vỡ các lời gọi cũ.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- **Targeted Tests** (`StudentDashboardPage.spec.js`, `student.service.spec.js`, `quiz.service.spec.js`): **21/21 passed**.
+- **Full Frontend Suite** (`npm --prefix frontend test -- --run`): **31/31 test files, 203/203 tests passed**.
+- **Production Build** (`npm --prefix frontend run build`): **passed** (`built in 2.11s`).
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] State độc lập và nút retry riêng cho `progress`, `courses`, `attempts`
+- [x] Kiểm tra `isApiSuccess` (`code === 1000`) và hiển thị lỗi khi `code !== 1000`
+- [x] Chống out-of-order stale response/error bằng `seq` + `AbortController`
+- [x] Hủy/vô hiệu hóa toàn bộ request khi unmount (`onBeforeUnmount`)
