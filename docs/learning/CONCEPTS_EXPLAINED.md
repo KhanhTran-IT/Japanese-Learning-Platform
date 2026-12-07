@@ -12314,3 +12314,23 @@ Khi một trang dashboard gọi nhiều API độc lập (`progress`, `courses`,
    - Mỗi lần gọi API của một section sẽ `abort()` request cũ, tăng `seq`, và chỉ cập nhật state nếu `requestId === tracker.seq && !isUnmounted && !signal.aborted`.
    - Khi component unmount (`onBeforeUnmount`), tăng `seq` và `abort()` toàn bộ `AbortController` để tránh memory leak, lỗi sau unmount, hoặc response cũ ghi đè dữ liệu mới.
 3. **Explicit Business Code Check (`code === 1000`)**: Luôn kiểm tra `isApiSuccess(response)` trước khi đọc `result`; nếu `code !== 1000` phải hiển thị lỗi thay vì để mảng rỗng mặc định gây hiểu nhầm là empty state.
+
+
+---
+
+## 262. Atomic Conditional UPDATE vs Read-Then-Save trong Refresh-Token Rotation 🟢
+
+### Khái niệm là gì?
+
+Khi nhiều request (hoặc nhiều backend instance) cùng gửi 1 refresh token tại cùng thời điểm:
+1. **Read-Then-Save (lỗi race)**: Cả 2 transaction đều `SELECT` thấy `revoked = false`, sau đó đều `save(revoked = true)` và cấp phát token mới — dẫn đến duplicate rotation.
+2. **Atomic Conditional `UPDATE` (`consumeActiveToken`)**:
+   ```sql
+   UPDATE refresh_tokens
+   SET revoked = true
+   WHERE id = :id
+     AND (revoked = false OR revoked IS NULL)
+     AND expired_at >= :now
+   ```
+   Database row lock tuần tự hóa các `UPDATE` trên cùng dòng: chỉ **1** request nhận `affectedRows == 1` để rotate; các request còn lại nhận `affectedRows == 0` và kích hoạt **Token Reuse Detection** (`revokeUserSessions`).
+3. **Lưu ý `clearAutomatically = true`**: Không bật `clearAutomatically = true` trên `consumeActiveToken` nếu các bước sau trong cùng transaction vẫn cần đọc lazy collection (như `user.getRoles()` trong `JwtUtil.generateAccessToken(user)`), tránh `LazyInitializationException`.

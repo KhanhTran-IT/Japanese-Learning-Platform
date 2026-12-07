@@ -7309,3 +7309,20 @@ Trả lời:
 Trả lời:
 - Với `Promise.all`, chỉ cần `getDashboardProgress()` lỗi thì toàn bộ danh sách khóa học và quiz gần đây đều bị ẩn sau màn hình lỗi chung.
 - Tách state độc lập giúp giữ nguyên phần giao diện khỏe mạnh, cho phép người dùng bấm **Thử lại** đúng API bị lỗi mà không phải gọi lại các API đã thành công.
+
+
+---
+
+## Atomic Refresh-Token Rotation & Concurrency
+
+#### Câu 1: Vì sao `refreshTokenEntity.setRevoked(true); save(...)` không an toàn khi nhiều instance cùng xử lý 1 refresh token?
+
+Trả lời:
+- Dưới `REPEATABLE READ` hoặc `READ COMMITTED`, 2 transaction chạy song song đều `SELECT` được `revoked = false` trước khi transaction kia commit, nên cả 2 đều vượt qua kiểm tra và phát hành 2 cặp `(accessToken, refreshToken)` hợp lệ.
+- Thay bằng conditional `UPDATE ... WHERE id = :id AND (revoked = false OR revoked IS NULL) AND expired_at >= :now` ép DB lock dòng và chỉ trả `1` cho đúng 1 caller; caller nhận `0` kích hoạt thu hồi toàn bộ session (`REFRESH_TOKEN_REVOKED`).
+
+#### Câu 2: Vì sao `consumeActiveToken` dùng `@Modifying(flushAutomatically = true)` mà không dùng `clearAutomatically = true`?
+
+Trả lời:
+- `clearAutomatically = true` xóa toàn bộ L1 cache của Hibernate ngay sau `UPDATE`, làm entity `User` vừa load bị detach. Khi bước tiếp theo gọi `jwtUtil.generateAccessToken(user)` truy cập `user.getRoles()` (lazy), Hibernate sẽ ném `LazyInitializationException`.
+- Dùng `flushAutomatically = true` (không clear L1 cache) giữ `User` attached trong cùng transaction vì `refreshTokenEntity` không được đọc lại sau `consumeActiveToken`.
