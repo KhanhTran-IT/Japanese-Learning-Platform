@@ -291,6 +291,7 @@ class TimezoneClockDeterministicBoundaryTest {
                 .build();
 
         when(refreshTokenRepository.findByTokenHash(hash)).thenReturn(Optional.of(tokenEntity));
+        when(refreshTokenRepository.consumeActiveToken(1L, LocalDateTime.now(validClock))).thenReturn(1);
         when(jwtUtil.extractRefreshEmail(rawToken)).thenReturn("user@test.com");
         when(jwtUtil.isRefreshTokenValid(rawToken, "user@test.com")).thenReturn(true);
         when(userRepository.findByEmail("user@test.com")).thenReturn(Optional.of(user));

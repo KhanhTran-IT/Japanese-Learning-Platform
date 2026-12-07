@@ -128,6 +128,7 @@ public class AuthServiceImplTest {
                 .build();
 
         when(refreshTokenRepository.findByTokenHash(oldHash)).thenReturn(Optional.of(oldEntity));
+        when(refreshTokenRepository.consumeActiveToken(eq(1L), any(LocalDateTime.class))).thenReturn(1);
         when(jwtUtil.extractRefreshEmail(rawOldToken)).thenReturn("user@example.com");
         when(jwtUtil.isRefreshTokenValid(rawOldToken, "user@example.com")).thenReturn(true);
         when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(activeUser));
@@ -140,16 +141,45 @@ public class AuthServiceImplTest {
         assertEquals("new-access-token", response.getAccessToken());
         assertEquals("new-raw-refresh-token", response.getRefreshToken());
 
-        // Check old token revoked
-        assertTrue(oldEntity.getRevoked());
+        // Check old token consumed atomically
+        verify(refreshTokenRepository).consumeActiveToken(eq(1L), any(LocalDateTime.class));
 
         // Check new token saved with hash and null plaintext
         ArgumentCaptor<RefreshToken> captor = ArgumentCaptor.forClass(RefreshToken.class);
-        verify(refreshTokenRepository, times(2)).save(captor.capture());
-        RefreshToken newSavedEntity = captor.getAllValues().get(1);
+        verify(refreshTokenRepository, times(1)).save(captor.capture());
+        RefreshToken newSavedEntity = captor.getValue();
 
         assertEquals(TokenHashUtil.hashToken("new-raw-refresh-token"), newSavedEntity.getTokenHash());
         assertNull(newSavedEntity.getToken(), "New token plaintext must not be stored at rest");
+    }
+
+    @Test
+    void refreshToken_ConcurrentConsumptionLost_TriggersReuseDetectionAndThrows() {
+        String rawOldToken = "race-raw-token";
+        String oldHash = TokenHashUtil.hashToken(rawOldToken);
+
+        RefreshToken oldEntity = RefreshToken.builder()
+                .id(11L)
+                .tokenHash(oldHash)
+                .token(null)
+                .user(activeUser)
+                .expiredAt(LocalDateTime.now(clock).plusDays(5))
+                .revoked(false)
+                .build();
+
+        when(refreshTokenRepository.findByTokenHash(oldHash)).thenReturn(Optional.of(oldEntity));
+        when(jwtUtil.extractRefreshEmail(rawOldToken)).thenReturn("user@example.com");
+        when(jwtUtil.isRefreshTokenValid(rawOldToken, "user@example.com")).thenReturn(true);
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(activeUser));
+        when(refreshTokenRepository.consumeActiveToken(eq(11L), any(LocalDateTime.class))).thenReturn(0);
+
+        AppException ex = assertThrows(AppException.class, () ->
+                authService.refreshToken(new RefreshTokenRequest(rawOldToken)));
+
+        assertEquals(ErrorCode.REFRESH_TOKEN_REVOKED, ex.getErrorCode());
+        verify(refreshTokenRepository).revokeAllByUserId(activeUser.getId());
+        verify(userRepository).incrementTokenVersion(activeUser.getId());
+        verify(refreshTokenRepository, never()).save(any());
     }
 
     @Test
@@ -216,6 +246,7 @@ public class AuthServiceImplTest {
         // Found in fallback plaintext lookup
         when(refreshTokenRepository.findByToken(legacyRawToken)).thenReturn(Optional.of(legacyEntity));
         when(refreshTokenRepository.save(legacyEntity)).thenReturn(legacyEntity);
+        when(refreshTokenRepository.consumeActiveToken(eq(4L), any(LocalDateTime.class))).thenReturn(1);
 
         when(jwtUtil.extractRefreshEmail(legacyRawToken)).thenReturn("user@example.com");
         when(jwtUtil.isRefreshTokenValid(legacyRawToken, "user@example.com")).thenReturn(true);

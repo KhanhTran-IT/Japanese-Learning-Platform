@@ -249,22 +249,12 @@ public class AuthServiceImpl implements AuthService {
 
         // 2. Kiểm tra token đã bị thu hồi chưa (Token Reuse Detection)
         if (Boolean.TRUE.equals(refreshTokenEntity.getRevoked())) {
-            Long userId = refreshTokenEntity.getUser().getId();
-            log.warn("Token reuse detected! Revoking all tokens for user ID: {}", userId);
-            revokeUserSessions(userId);
-            auditService.record(AuditEvent.builder()
-                    .action(AuditAction.AUTH_TOKEN_REVOKED)
-                    .actorId(userId)
-                    .targetType("USER")
-                    .targetId(String.valueOf(userId))
-                    .outcome(AuditOutcome.FAILURE)
-                    .errorMessage("Token reuse detected! Revoked all sessions.")
-                    .build());
-            throw new AppException(ErrorCode.REFRESH_TOKEN_REVOKED);
+            handleTokenReuseDetected(refreshTokenEntity.getUser().getId());
         }
 
         // 3. Kiểm tra token đã hết hạn theo CSDL chưa
-        if (refreshTokenEntity.getExpiredAt().isBefore(LocalDateTime.now(clock))) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (refreshTokenEntity.getExpiredAt().isBefore(now)) {
             observabilityMetrics.recordAuthFailureExpiredToken();
             throw new AppException(ErrorCode.REFRESH_TOKEN_EXPIRED);
         }
@@ -293,9 +283,17 @@ public class AuthServiceImpl implements AuthService {
             throw new AppException(ErrorCode.ACCOUNT_LOCKED);
         }
 
-        // 8. Thu hồi token cũ (Refresh Token Rotation)
-        refreshTokenEntity.setRevoked(true);
-        refreshTokenRepository.save(refreshTokenEntity);
+        // 8. Thu hồi token cũ một cách nguyên tử (Atomic Refresh Token Consumption)
+        // Đảm bảo chỉ duy nhất 1 request giữa các instance có thể rotate cùng một refresh token.
+        LocalDateTime consumeTime = LocalDateTime.now(clock);
+        int consumed = refreshTokenRepository.consumeActiveToken(refreshTokenEntity.getId(), consumeTime);
+        if (consumed == 0) {
+            if (refreshTokenEntity.getExpiredAt().isBefore(consumeTime)) {
+                observabilityMetrics.recordAuthFailureExpiredToken();
+                throw new AppException(ErrorCode.REFRESH_TOKEN_EXPIRED);
+            }
+            handleTokenReuseDetected(user.getId());
+        }
 
         // 9. Cấp phát token mới (hash token khi lưu CSDL, không lưu plaintext)
         String newAccessToken = jwtUtil.generateAccessToken(user);
@@ -363,11 +361,27 @@ public class AuthServiceImpl implements AuthService {
         }
         int revokedCount = refreshTokenRepository.revokeAllByUserId(userId);
         userRepository.incrementTokenVersion(userId);
-        tokenRevocationService.revokeUserTokens(userId);
+        if (tokenRevocationService != null) {
+            tokenRevocationService.revokeUserTokens(userId);
+        }
         log.info("Revoked {} active refresh token session(s) and invalidated access tokens for user ID: {}", revokedCount, userId);
         return revokedCount;
     }
 
+
+    private void handleTokenReuseDetected(Long userId) {
+        log.warn("Token reuse detected! Revoking all tokens for user ID: {}", userId);
+        revokeUserSessions(userId);
+        auditService.record(AuditEvent.builder()
+                .action(AuditAction.AUTH_TOKEN_REVOKED)
+                .actorId(userId)
+                .targetType("USER")
+                .targetId(String.valueOf(userId))
+                .outcome(AuditOutcome.FAILURE)
+                .errorMessage("Token reuse detected! Revoked all sessions.")
+                .build());
+        throw new AppException(ErrorCode.REFRESH_TOKEN_REVOKED);
+    }
 
     private Optional<RefreshToken> findRefreshToken(String rawToken) {
         if (rawToken == null || rawToken.isBlank()) {
