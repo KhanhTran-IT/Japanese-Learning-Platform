@@ -8709,3 +8709,37 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Kiểm tra `isApiSuccess` (`code === 1000`) và hiển thị lỗi khi `code !== 1000`
 - [x] Chống out-of-order stale response/error bằng `seq` + `AbortController`
 - [x] Hủy/vô hiệu hóa toàn bộ request khi unmount (`onBeforeUnmount`)
+
+
+---
+
+### 07/12/2026 - Harden Refresh-Token Rotation với Atomic Conditional UPDATE (#505)
+
+### 1. Mục tiêu
+
+- Chặn triệt để race condition khi nhiều request/instance cùng rotate 1 refresh token trong [`AuthServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_auth/service/AuthServiceImpl.java).
+- Bảo toàn lưu trữ SHA-256 `tokenHash`, legacy fallback migration và chính sách Token Reuse Detection (`AUTH_TOKEN_REVOKED`).
+- Bổ sung integration test đa luồng (`CyclicBarrier`) chứng minh chỉ 1 request rotate thành công.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- **Atomic Consumption**: [`RefreshTokenRepository.consumeActiveToken`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_auth/repository/RefreshTokenRepository.java#L24-L29) dùng `@Modifying(flushAutomatically = true)` conditional `UPDATE` để chỉ 1 caller tiêu thụ thành công.
+- **Reuse Detection trên caller thua race**: Khi `consumed == 0` (và token chưa hết hạn), `handleTokenReuseDetected(userId)` thu hồi toàn bộ session, tăng `tokenVersion`, ghi audit log và ném `ErrorCode.REFRESH_TOKEN_REVOKED`.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- **Targeted Tests** (`RefreshTokenConcurrencyIT` 8 luồng đồng thời + `AuthServiceImplTest`): **10/10 passed**.
+- **Full Backend Suite** (`mvn -f backend/pom.xml test`): **395/395 passed** (`BUILD SUCCESS`).
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Atomic conditional `UPDATE` ngăn duplicate refresh-token rotation giữa các instance
+- [x] Bảo toàn SHA-256 `tokenHash` và `handleTokenReuseDetected`
+- [x] Không làm detach `User` trước `JwtUtil.generateAccessToken(user)`
+- [x] `RefreshTokenConcurrencyIT` chứng minh chỉ 1/8 request thành công, 7/8 nhận `REFRESH_TOKEN_REVOKED`

@@ -3688,3 +3688,20 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 2. Kiểm tra `isApiSuccess(response)` (`code === 1000`) rõ ràng; hiển thị `response?.data?.message` khi `code !== 1000` thay vì rơi vào empty state.
 3. Dùng `seq` counter + `AbortController` cho mỗi section (`onBeforeUnmount` hủy mọi request đang chạy) và truyền tiếp `{ signal }` qua `StudentService` / `QuizService`.
 4. Bổ sung [`StudentDashboardPage.spec.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/student/StudentDashboardPage.spec.js) -> 21/21 targeted và 203/203 frontend tests PASS, `vite build` PASS.
+
+
+---
+
+### Bug #092: Non-Atomic Read-Then-Save Race in AuthServiceImpl.refreshToken (#505)
+
+- **Ngày phát hiện:** 07/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🔴 Critical (Bảo mật: 2 request đồng thời dùng cùng 1 refresh token đều đọc thấy `revoked = false` và cùng rotate ra 2 cặp token mới)
+- **Thành phần ảnh hưởng:**
+  - [`AuthServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_auth/service/AuthServiceImpl.java)
+  - [`RefreshTokenRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_auth/repository/RefreshTokenRepository.java)
+
+**Cách fix:**
+1. Thêm `consumeActiveToken(id, now)` dùng `@Modifying(flushAutomatically = true)` conditional `UPDATE` (`WHERE id = :id AND (revoked = false OR revoked IS NULL) AND expiredAt >= :now`).
+2. Request thắng cuộc (`consumed == 1`) được rotate token mới; request thua cuộc (`consumed == 0`) kích hoạt `handleTokenReuseDetected` (thu hồi toàn bộ session, tăng `tokenVersion`, ghi audit log `AUTH_TOKEN_REVOKED`, ném `REFRESH_TOKEN_REVOKED`).
+3. Bổ sung [`RefreshTokenConcurrencyIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_auth/service/RefreshTokenConcurrencyIT.java) (8 luồng đồng thời) -> 10/10 targeted và 395/395 backend tests PASS.
