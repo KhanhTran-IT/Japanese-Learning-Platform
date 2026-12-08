@@ -7326,3 +7326,20 @@ Trả lời:
 Trả lời:
 - `clearAutomatically = true` xóa toàn bộ L1 cache của Hibernate ngay sau `UPDATE`, làm entity `User` vừa load bị detach. Khi bước tiếp theo gọi `jwtUtil.generateAccessToken(user)` truy cập `user.getRoles()` (lazy), Hibernate sẽ ném `LazyInitializationException`.
 - Dùng `flushAutomatically = true` (không clear L1 cache) giữ `User` attached trong cùng transaction vì `refreshTokenEntity` không được đọc lại sau `consumeActiveToken`.
+
+
+---
+
+## Idempotent Payment Initiation & Lock Minimization
+
+#### Câu 1: Vì sao không nên đặt `@Transactional` + `findByIdForUpdate` bao quanh lời gọi `gateway.initPayment(...)`?
+
+Trả lời:
+- Gọi cổng thanh toán bên ngoài (VNPay/HTTP) có độ trễ mạng không dự đoán được. Nếu giữ `PESSIMISTIC_WRITE` trên bảng `orders` và DB connection trong suốt lúc gọi gateway, các webhook (`handleVnPayIpn`) hoặc request khác sẽ bị block, dễ gây cạn HikariCP pool và lock wait timeout.
+- Tách thành 3 pha (đọc ngắn -> gọi gateway ngoài TX -> ghi ngắn có `findByIdForUpdate` + `uq_payments_pending_order`) giữ lock DB ở mức mili-giây.
+
+#### Câu 2: Làm sao đảm bảo tối đa 1 `PENDING` payment cho mỗi order trên cả MariaDB và H2 mà vẫn giữ được lịch sử các giao dịch cũ?
+
+Trả lời:
+- Dùng cột `pending_order_id BIGINT NULL` có ràng buộc `UNIQUE (pending_order_id)`: chỉ gán `order.getId()` khi `status == PENDING` và xóa về `NULL` (`clearPendingOrderId`) khi order chuyển sang trạng thái kết thúc.
+- Vì SQL `UNIQUE` cho phép nhiều `NULL`, bảng `payments` vẫn lưu được nhiều bản ghi `FAILED`/`CANCELLED`/`SUCCESS` cho cùng một order trong khi chặn tuyệt đối 2 bản ghi `PENDING` đồng thời.
