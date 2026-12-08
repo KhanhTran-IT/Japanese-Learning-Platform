@@ -3705,3 +3705,21 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 1. Thêm `consumeActiveToken(id, now)` dùng `@Modifying(flushAutomatically = true)` conditional `UPDATE` (`WHERE id = :id AND (revoked = false OR revoked IS NULL) AND expiredAt >= :now`).
 2. Request thắng cuộc (`consumed == 1`) được rotate token mới; request thua cuộc (`consumed == 0`) kích hoạt `handleTokenReuseDetected` (thu hồi toàn bộ session, tăng `tokenVersion`, ghi audit log `AUTH_TOKEN_REVOKED`, ném `REFRESH_TOKEN_REVOKED`).
 3. Bổ sung [`RefreshTokenConcurrencyIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_auth/service/RefreshTokenConcurrencyIT.java) (8 luồng đồng thời) -> 10/10 targeted và 395/395 backend tests PASS.
+
+
+---
+
+### Bug #093: Duplicate Gateway Calls, Duplicate PENDING Payments & Long DB Lock in PaymentServiceImpl.createPayment (#508)
+
+- **Ngày phát hiện:** 08/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🔴 Critical (Thanh toán: retry hoặc concurrent `createPayment` gọi `gateway.initPayment` nhiều lần, tạo nhiều bản ghi `PENDING` cho cùng 1 order, và giữ `FOR UPDATE` + DB connection suốt thời gian gọi gateway)
+- **Thành phần ảnh hưởng:**
+  - [`PaymentServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/service/PaymentServiceImpl.java)
+  - [`Payment.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/entity/Payment.java), [`PaymentRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/repository/PaymentRepository.java)
+
+**Cách fix:**
+1. Tạo [`V28__harden_payment_initiation_idempotency.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V28__harden_payment_initiation_idempotency.sql) thêm `payment_url` và `pending_order_id` (`uq_payments_pending_order UNIQUE`).
+2. Tách `createPayment` thành 3 pha: Phase 1 read-only reuse check -> Phase 2 gọi `gateway.initPayment` ngoài DB transaction/lock -> Phase 3 `findByIdForUpdate` + `saveAndFlush` kèm bắt `DataIntegrityViolationException` phục hồi idempotent.
+3. Dọn `pending_order_id = NULL` khi order đóng (`handleVnPayIpn`, `handleGenericWebhook`, `simulatePayment`).
+4. Bổ sung [`PaymentInitiationConcurrencyIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_payment/service/PaymentInitiationConcurrencyIT.java) & [`PaymentServiceImplTest`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_payment/service/PaymentServiceImplTest.java) -> 15/15 targeted và 399/399 backend tests PASS.

@@ -12334,3 +12334,18 @@ Khi nhiều request (hoặc nhiều backend instance) cùng gửi 1 refresh toke
    ```
    Database row lock tuần tự hóa các `UPDATE` trên cùng dòng: chỉ **1** request nhận `affectedRows == 1` để rotate; các request còn lại nhận `affectedRows == 0` và kích hoạt **Token Reuse Detection** (`revokeUserSessions`).
 3. **Lưu ý `clearAutomatically = true`**: Không bật `clearAutomatically = true` trên `consumeActiveToken` nếu các bước sau trong cùng transaction vẫn cần đọc lazy collection (như `user.getRoles()` trong `JwtUtil.generateAccessToken(user)`), tránh `LazyInitializationException`.
+
+
+---
+
+## 263. 3-Phase Idempotent Payment Initiation & Nullable Unique Constraint (`pending_order_id`) 🟢
+
+### Khái niệm là gì?
+
+1. **Nullable Unique Constraint (`uq_payments_pending_order`)**:
+   - Trong SQL (MariaDB & H2), cột `UNIQUE` cho phép nhiều giá trị `NULL` nhưng chỉ cho phép **1 giá trị khác `NULL`**.
+   - Gán `pending_order_id = order.getId()` khi `status == PENDING` và `NULL` cho các trạng thái kết thúc (`SUCCESS`, `FAILED`, `CANCELLED`) giúp DB đảm bảo tuyệt đối mỗi order chỉ có tối đa 1 `PENDING` payment mà không cản trở lịch sử nhiều lần thanh toán thất bại/thành công.
+2. **3-Phase Pattern (Không giữ DB lock khi gọi External Gateway)**:
+   - **Phase 1**: Transaction đọc ngắn kiểm tra quyền, trạng thái order và `findByPendingOrderId`; nếu đã có `PENDING` payment hợp lệ thì trả về ngay `paymentUrl` đã lưu.
+   - **Phase 2**: Gọi `gateway.initPayment(...)` **ngoài** transaction để không chiếm HikariCP connection hoặc giữ `PESSIMISTIC_WRITE` lock trên `orders`.
+   - **Phase 3**: Transaction ghi ngắn với `findByIdForUpdate`, re-check trạng thái, lưu `Payment` mới và bắt `DataIntegrityViolationException` để trả về bản ghi của request thắng race.

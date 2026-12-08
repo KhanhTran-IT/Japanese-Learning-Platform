@@ -8743,3 +8743,40 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Bảo toàn SHA-256 `tokenHash` và `handleTokenReuseDetected`
 - [x] Không làm detach `User` trước `JwtUtil.generateAccessToken(user)`
 - [x] `RefreshTokenConcurrencyIT` chứng minh chỉ 1/8 request thành công, 7/8 nhận `REFRESH_TOKEN_REVOKED`
+
+
+---
+
+### 08/12/2026 - Harden Payment Initiation với Idempotent 3-Phase Flow & V28 Unique Constraint (#508)
+
+### 1. Mục tiêu
+
+- Ngăn chặn duplicate gateway initialization và duplicate `PENDING` payments khi retry hoặc có nhiều request đồng thời cho cùng 1 order.
+- Giảm tối đa thời gian giữ DB connection và row lock trên `orders` khi gọi external payment gateway.
+- Bảo toàn webhook idempotency (`handleVnPayIpn`, `handleGenericWebhook`) và các chuyển trạng thái thanh toán.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- **Schema `V28`**: [`V28__harden_payment_initiation_idempotency.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V28__harden_payment_initiation_idempotency.sql) thêm `payment_url` và `pending_order_id` (`uq_payments_pending_order UNIQUE`).
+- **3-Phase `createPayment`** trong [`PaymentServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/service/PaymentServiceImpl.java#L116-L248):
+  - Phase 1: short read TX kiểm tra `findByPendingOrderId` và tái sử dụng `PaymentInitRes` nếu cùng phương thức.
+  - Phase 2: gọi `gateway.initPayment` ngoài DB transaction/lock.
+  - Phase 3: short write TX với `findByIdForUpdate`, `saveAndFlush`, và phục hồi idempotent khi bắt `DataIntegrityViolationException`.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- **Targeted Tests** (`PaymentInitiationConcurrencyIT` 6 luồng đồng thời + `PaymentServiceImplTest`): **15/15 passed**.
+- **Full Backend Suite** (`mvn -f backend/pom.xml test`): **399/399 passed** (`BUILD SUCCESS`).
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] `uq_payments_pending_order` đảm bảo tối đa 1 `PENDING` payment/order
+- [x] `gateway.initPayment` chạy ngoài DB transaction và ngoài `PESSIMISTIC_WRITE` lock
+- [x] Retry và concurrent calls hội tụ về cùng `transactionCode` và `paymentUrl`
+- [x] `clearPendingOrderId` dọn `pending_order_id` khi order đóng qua webhook hoặc simulation
