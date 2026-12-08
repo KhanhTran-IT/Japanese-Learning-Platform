@@ -11,10 +11,16 @@ import com.japaneselearning.module_order.entity.Order;
 import com.japaneselearning.module_order.entity.OrderItem;
 import com.japaneselearning.module_order.enums.OrderStatus;
 import com.japaneselearning.module_order.repository.OrderRepository;
+import com.japaneselearning.module_payment.dto.PaymentCreateReq;
+import com.japaneselearning.module_payment.dto.PaymentInitRes;
 import com.japaneselearning.module_payment.dto.PaymentRes;
 import com.japaneselearning.module_payment.entity.Payment;
 import com.japaneselearning.module_payment.enums.PaymentMethod;
 import com.japaneselearning.module_payment.enums.PaymentStatus;
+import com.japaneselearning.module_payment.gateway.PaymentGateway;
+import com.japaneselearning.module_payment.gateway.PaymentGatewayRegistry;
+import com.japaneselearning.module_payment.gateway.PaymentInitCommand;
+import com.japaneselearning.module_payment.gateway.PaymentInitResult;
 import com.japaneselearning.module_payment.repository.PaymentRepository;
 import com.japaneselearning.module_user.entity.User;
 import com.japaneselearning.module_user.repository.UserRepository;
@@ -26,6 +32,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.core.env.Environment;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -67,6 +75,12 @@ class PaymentServiceImplTest {
     @Mock
     private com.japaneselearning.common.audit.AuditService auditService;
 
+    @Mock
+    private PaymentGatewayRegistry gatewayRegistry;
+
+    @Mock
+    private Environment environment;
+
     @InjectMocks
     private PaymentServiceImpl paymentService;
 
@@ -78,6 +92,7 @@ class PaymentServiceImplTest {
     @BeforeEach
     void setUp() {
         ReflectionTestUtils.setField(paymentService, "simulationEnabled", true);
+        lenient().when(environment.getActiveProfiles()).thenReturn(new String[]{"dev"});
 
         student = User.builder().id(1L).email("student@example.com").build();
         otherStudent = User.builder().id(2L).email("other@example.com").build();
@@ -295,5 +310,150 @@ class PaymentServiceImplTest {
 
         assertThat(result.getStatus()).isEqualTo(PaymentStatus.SUCCESS);
         verify(courseRepository, never()).incrementTotalStudents(any());
+    }
+
+    @Test
+    @DisplayName("createPayment: Khởi tạo lần đầu lưu pendingOrderId và paymentUrl")
+    void createPayment_FirstInitiation_SavesPendingPayment() {
+        PaymentCreateReq req = PaymentCreateReq.builder()
+                .orderId(1000L)
+                .paymentMethod(PaymentMethod.VNPAY)
+                .returnUrl("http://localhost:5173/return")
+                .build();
+
+        PaymentGateway gateway = mock(PaymentGateway.class);
+        when(userRepository.findByEmail("student@example.com")).thenReturn(Optional.of(student));
+        when(orderRepository.findById(1000L)).thenReturn(Optional.of(pendingOrder));
+        when(orderRepository.findByIdForUpdate(1000L)).thenReturn(Optional.of(pendingOrder));
+        when(paymentRepository.findByPendingOrderId(1000L)).thenReturn(Optional.empty());
+        when(gatewayRegistry.getGateway(PaymentMethod.VNPAY)).thenReturn(gateway);
+        when(gateway.initPayment(any(PaymentInitCommand.class))).thenReturn(PaymentInitResult.builder()
+                .paymentUrl("https://sandbox.vnpayment.vn/pay?txn=1")
+                .transactionCode("VNP-TXN-1")
+                .paymentMethod(PaymentMethod.VNPAY)
+                .paymentProvider("VNPAY")
+                .amount(BigDecimal.valueOf(500000))
+                .build());
+        when(paymentRepository.saveAndFlush(any(Payment.class))).thenAnswer(inv -> {
+            Payment p = inv.getArgument(0);
+            p.setId(700L);
+            return p;
+        });
+
+        PaymentInitRes res = paymentService.createPayment(req);
+
+        assertThat(res.getTransactionCode()).isEqualTo("VNP-TXN-1");
+        assertThat(res.getPaymentUrl()).isEqualTo("https://sandbox.vnpayment.vn/pay?txn=1");
+        verify(gateway, times(1)).initPayment(any(PaymentInitCommand.class));
+        verify(paymentRepository).saveAndFlush(argThat(p ->
+                Long.valueOf(1000L).equals(p.getPendingOrderId())
+                        && "https://sandbox.vnpayment.vn/pay?txn=1".equals(p.getPaymentUrl())
+                        && p.getStatus() == PaymentStatus.PENDING));
+    }
+
+    @Test
+    @DisplayName("createPayment: Retry khi đã có PENDING payment trả về kết quả cũ mà không gọi lại gateway")
+    void createPayment_RepeatedRetry_ReusesExistingWithoutGatewayCall() {
+        PaymentCreateReq req = PaymentCreateReq.builder()
+                .orderId(1000L)
+                .paymentMethod(PaymentMethod.VNPAY)
+                .build();
+
+        Payment existing = Payment.builder()
+                .id(701L)
+                .order(pendingOrder)
+                .paymentMethod(PaymentMethod.VNPAY)
+                .paymentProvider("VNPAY")
+                .transactionCode("VNP-EXISTING-1")
+                .paymentUrl("https://sandbox.vnpayment.vn/pay?txn=existing")
+                .amount(BigDecimal.valueOf(500000))
+                .status(PaymentStatus.PENDING)
+                .pendingOrderId(1000L)
+                .build();
+
+        when(userRepository.findByEmail("student@example.com")).thenReturn(Optional.of(student));
+        when(orderRepository.findById(1000L)).thenReturn(Optional.of(pendingOrder));
+        when(paymentRepository.findByPendingOrderId(1000L)).thenReturn(Optional.of(existing));
+
+        PaymentInitRes res = paymentService.createPayment(req);
+
+        assertThat(res.getTransactionCode()).isEqualTo("VNP-EXISTING-1");
+        assertThat(res.getPaymentUrl()).isEqualTo("https://sandbox.vnpayment.vn/pay?txn=existing");
+        verifyNoInteractions(gatewayRegistry);
+        verify(orderRepository, never()).findByIdForUpdate(any());
+        verify(paymentRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    @DisplayName("createPayment: Phục hồi idempotent khi va chạm unique constraint uq_payments_pending_order")
+    void createPayment_UniqueConstraintRace_ReturnsWinnerPayment() {
+        PaymentCreateReq req = PaymentCreateReq.builder()
+                .orderId(1000L)
+                .paymentMethod(PaymentMethod.VNPAY)
+                .build();
+
+        Payment winner = Payment.builder()
+                .id(702L)
+                .order(pendingOrder)
+                .paymentMethod(PaymentMethod.VNPAY)
+                .paymentProvider("VNPAY")
+                .transactionCode("VNP-WINNER-1")
+                .paymentUrl("https://sandbox.vnpayment.vn/pay?txn=winner")
+                .amount(BigDecimal.valueOf(500000))
+                .status(PaymentStatus.PENDING)
+                .pendingOrderId(1000L)
+                .build();
+
+        PaymentGateway gateway = mock(PaymentGateway.class);
+        when(userRepository.findByEmail("student@example.com")).thenReturn(Optional.of(student));
+        when(orderRepository.findById(1000L)).thenReturn(Optional.of(pendingOrder));
+        when(orderRepository.findByIdForUpdate(1000L)).thenReturn(Optional.of(pendingOrder));
+        when(paymentRepository.findByPendingOrderId(1000L))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(winner));
+        when(gatewayRegistry.getGateway(PaymentMethod.VNPAY)).thenReturn(gateway);
+        when(gateway.initPayment(any(PaymentInitCommand.class))).thenReturn(PaymentInitResult.builder()
+                .paymentUrl("https://sandbox.vnpayment.vn/pay?txn=loser")
+                .transactionCode("VNP-LOSER-1")
+                .paymentMethod(PaymentMethod.VNPAY)
+                .paymentProvider("VNPAY")
+                .amount(BigDecimal.valueOf(500000))
+                .build());
+        when(paymentRepository.saveAndFlush(any(Payment.class)))
+                .thenThrow(new DataIntegrityViolationException("Duplicate uq_payments_pending_order"));
+
+        PaymentInitRes res = paymentService.createPayment(req);
+
+        assertThat(res.getTransactionCode()).isEqualTo("VNP-WINNER-1");
+        assertThat(res.getPaymentUrl()).isEqualTo("https://sandbox.vnpayment.vn/pay?txn=winner");
+    }
+
+    @Test
+    @DisplayName("createPayment: Từ chối khi đã có PENDING payment với phương thức thanh toán khác")
+    void createPayment_DifferentMethodWhilePending_ThrowsInvalidRequest() {
+        PaymentCreateReq req = PaymentCreateReq.builder()
+                .orderId(1000L)
+                .paymentMethod(PaymentMethod.SIMULATION)
+                .build();
+
+        Payment existing = Payment.builder()
+                .id(703L)
+                .order(pendingOrder)
+                .paymentMethod(PaymentMethod.VNPAY)
+                .status(PaymentStatus.PENDING)
+                .pendingOrderId(1000L)
+                .build();
+
+        when(environment.getActiveProfiles()).thenReturn(new String[]{"dev"});
+        when(userRepository.findByEmail("student@example.com")).thenReturn(Optional.of(student));
+        when(orderRepository.findById(1000L)).thenReturn(Optional.of(pendingOrder));
+        when(paymentRepository.findByPendingOrderId(1000L)).thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> paymentService.createPayment(req))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode()).isEqualTo(ErrorCode.INVALID_REQUEST));
+
+        verifyNoInteractions(gatewayRegistry);
     }
 }

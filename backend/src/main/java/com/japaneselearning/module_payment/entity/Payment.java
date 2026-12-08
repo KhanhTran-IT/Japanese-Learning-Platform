@@ -56,6 +56,17 @@ public class Payment {
     @Column(name = "raw_response", columnDefinition = "TEXT")
     private String rawResponse;
 
+    @Column(name = "payment_url", length = 2048)
+    private String paymentUrl;
+
+    /**
+     * Populated with {@code order.getId()} only while {@code status == PaymentStatus.PENDING}
+     * to enforce database-level uniqueness of at most one active pending payment per order.
+     * Set to {@code null} for terminal payment statuses.
+     */
+    @Column(name = "pending_order_id", unique = true)
+    private Long pendingOrderId;
+
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;

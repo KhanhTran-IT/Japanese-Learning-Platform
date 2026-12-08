@@ -17,11 +17,17 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
     Optional<Payment> findByTransactionCode(String transactionCode);
 
+    Optional<Payment> findByPendingOrderId(Long pendingOrderId);
+
     List<Payment> findByOrderId(Long orderId);
 
     Optional<Payment> findFirstByOrderIdAndStatusOrderByCreatedAtDesc(Long orderId, PaymentStatus status);
 
     boolean existsByOrderIdAndStatus(Long orderId, PaymentStatus status);
+
+    @Modifying(flushAutomatically = true)
+    @Query("UPDATE Payment p SET p.pendingOrderId = NULL WHERE p.pendingOrderId = :orderId")
+    int clearPendingOrderId(@Param("orderId") Long orderId);
 
     /**
      * Purges raw response payloads older than the retention threshold cutoff,
