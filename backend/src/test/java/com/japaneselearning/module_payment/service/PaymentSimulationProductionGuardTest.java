@@ -127,8 +127,6 @@ class PaymentSimulationProductionGuardTest {
     void createPayment_SimulationMethod_InProdProfile_ThrowsException() {
         ReflectionTestUtils.setField(paymentService, "simulationEnabled", true);
         when(environment.getActiveProfiles()).thenReturn(new String[]{"prod"});
-        when(userRepository.findByEmail(student.getEmail())).thenReturn(Optional.of(student));
-        when(orderRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(pendingOrder));
 
         PaymentCreateReq req = PaymentCreateReq.builder()
                 .orderId(100L)

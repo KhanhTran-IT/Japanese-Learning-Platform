@@ -27,11 +27,16 @@ import com.japaneselearning.module_user.entity.User;
 import com.japaneselearning.module_user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -52,6 +57,18 @@ public class PaymentServiceImpl implements PaymentService {
     private final Environment environment;
     private final AuditService auditService;
     private final Clock clock;
+    private TransactionTemplate txTemplate;
+    private TransactionTemplate requiresNewTxTemplate;
+
+    @Autowired(required = false)
+    public void setTransactionManager(PlatformTransactionManager transactionManager) {
+        if (transactionManager != null) {
+            this.txTemplate = new TransactionTemplate(transactionManager);
+            TransactionTemplate requiresNew = new TransactionTemplate(transactionManager);
+            requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            this.requiresNewTxTemplate = requiresNew;
+        }
+    }
 
     public PaymentServiceImpl(
             PaymentRepository paymentRepository,
@@ -96,42 +113,87 @@ public class PaymentServiceImpl implements PaymentService {
     @Value("${app.payment.simulation-enabled:false}")
     private boolean simulationEnabled;
 
+    private record PreparedInitiation(
+            Long orderId,
+            String orderCode,
+            BigDecimal amount,
+            PaymentInitRes existingResponse
+    ) {}
+
     @Override
-    @Transactional
     public PaymentInitRes createPayment(PaymentCreateReq req) {
-        User currentUser = getCurrentUser();
-
-        Order order = orderRepository.findByIdForUpdate(req.getOrderId())
-                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
-
-        if (!order.getUser().getId().equals(currentUser.getId())) {
-            throw new AppException(ErrorCode.ORDER_ACCESS_DENIED);
-        }
-
-        if (order.getStatus() == OrderStatus.PAID) {
-            throw new AppException(ErrorCode.PAYMENT_ALREADY_COMPLETED);
-        }
-
-        if (order.getStatus() != OrderStatus.PENDING) {
-            throw new AppException(ErrorCode.ORDER_INVALID_STATUS);
-        }
-
         if (req.getPaymentMethod() == PaymentMethod.SIMULATION && (isProductionProfile() || !simulationEnabled)) {
             throw new AppException(ErrorCode.PAYMENT_SIMULATION_DISABLED);
         }
 
-        PaymentGateway gateway = gatewayRegistry.getGateway(req.getPaymentMethod());
+        // Phase 1: Short read-only validation & idempotent reuse check (no PESSIMISTIC_WRITE lock held)
+        PreparedInitiation prepared = executeInTx(() -> preparePaymentInitiation(req));
+        if (prepared.existingResponse() != null) {
+            return prepared.existingResponse();
+        }
 
+        // Phase 2: Call external payment gateway outside any DB transaction or row lock
+        PaymentGateway gateway = gatewayRegistry.getGateway(req.getPaymentMethod());
         PaymentInitCommand command = PaymentInitCommand.builder()
-                .orderId(order.getId())
-                .orderCode(order.getOrderCode())
-                .amount(order.getFinalAmount())
-                .orderInfo("Thanh toan don hang " + order.getOrderCode())
+                .orderId(prepared.orderId())
+                .orderCode(prepared.orderCode())
+                .amount(prepared.amount())
+                .orderInfo("Thanh toan don hang " + prepared.orderCode())
                 .clientIp("127.0.0.1")
                 .returnUrl(req.getReturnUrl())
                 .build();
 
         PaymentInitResult initResult = gateway.initPayment(command);
+
+        // Phase 3: Short atomic persistence under order row lock + uq_payments_pending_order guard
+        try {
+            return executeInTx(() -> persistInitiatedPayment(prepared.orderId(), req, initResult));
+        } catch (DataIntegrityViolationException ex) {
+            log.info("Concurrent payment initiation detected for order {}; returning existing pending payment",
+                    prepared.orderId());
+            return executeInRequiresNew(() -> resolveExistingPendingPayment(prepared.orderId(), req.getPaymentMethod()));
+        }
+    }
+
+    private PreparedInitiation preparePaymentInitiation(PaymentCreateReq req) {
+        User currentUser = getCurrentUser();
+        Order order = orderRepository.findById(req.getOrderId())
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+
+        validateOrderForInitiation(order, currentUser);
+
+        Optional<Payment> existingOpt = paymentRepository.findByPendingOrderId(order.getId());
+        if (existingOpt.isPresent()) {
+            Payment existing = existingOpt.get();
+            validatePendingPaymentMethod(existing, req.getPaymentMethod());
+            if (existing.getPaymentUrl() != null && !existing.getPaymentUrl().isBlank()) {
+                return new PreparedInitiation(
+                        order.getId(),
+                        order.getOrderCode(),
+                        order.getFinalAmount(),
+                        mapToPaymentInitRes(existing, order)
+                );
+            }
+        }
+
+        return new PreparedInitiation(order.getId(), order.getOrderCode(), order.getFinalAmount(), null);
+    }
+
+    private PaymentInitRes persistInitiatedPayment(Long orderId, PaymentCreateReq req, PaymentInitResult initResult) {
+        User currentUser = getCurrentUser();
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+
+        validateOrderForInitiation(order, currentUser);
+
+        Optional<Payment> existingOpt = paymentRepository.findByPendingOrderId(order.getId());
+        if (existingOpt.isPresent()) {
+            Payment existing = existingOpt.get();
+            validatePendingPaymentMethod(existing, req.getPaymentMethod());
+            if (existing.getPaymentUrl() != null && !existing.getPaymentUrl().isBlank()) {
+                return mapToPaymentInitRes(existing, order);
+            }
+        }
 
         Payment payment = Payment.builder()
                 .order(order)
@@ -140,23 +202,77 @@ public class PaymentServiceImpl implements PaymentService {
                 .transactionCode(initResult.getTransactionCode())
                 .amount(order.getFinalAmount())
                 .status(PaymentStatus.PENDING)
+                .pendingOrderId(order.getId())
+                .paymentUrl(initResult.getPaymentUrl())
                 .rawResponse("Payment initiated via " + initResult.getPaymentProvider())
                 .build();
 
-        paymentRepository.save(payment);
+        payment = paymentRepository.saveAndFlush(payment);
 
         auditService.record(AuditAction.PAYMENT_INITIATED, "PAYMENT", String.valueOf(payment.getId()), AuditOutcome.SUCCESS,
-                Map.of("orderId", order.getId(), "orderCode", order.getOrderCode(), "amount", order.getFinalAmount(), "method", req.getPaymentMethod().name()));
+                Map.of("orderId", order.getId(), "orderCode", order.getOrderCode(),
+                        "amount", order.getFinalAmount(), "method", req.getPaymentMethod().name()));
 
+        return mapToPaymentInitRes(payment, order);
+    }
+
+    private PaymentInitRes resolveExistingPendingPayment(Long orderId, PaymentMethod requestedMethod) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+
+        if (order.getStatus() == OrderStatus.PAID) {
+            throw new AppException(ErrorCode.PAYMENT_ALREADY_COMPLETED);
+        }
+
+        Payment existing = paymentRepository.findByPendingOrderId(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.INVALID_REQUEST, "Không thể khởi tạo thanh toán lúc này"));
+        validatePendingPaymentMethod(existing, requestedMethod);
+        return mapToPaymentInitRes(existing, order);
+    }
+
+    private void validateOrderForInitiation(Order order, User currentUser) {
+        if (!order.getUser().getId().equals(currentUser.getId())) {
+            throw new AppException(ErrorCode.ORDER_ACCESS_DENIED);
+        }
+        if (order.getStatus() == OrderStatus.PAID) {
+            throw new AppException(ErrorCode.PAYMENT_ALREADY_COMPLETED);
+        }
+        if (order.getStatus() != OrderStatus.PENDING) {
+            throw new AppException(ErrorCode.ORDER_INVALID_STATUS);
+        }
+    }
+
+    private void validatePendingPaymentMethod(Payment existing, PaymentMethod requestedMethod) {
+        if (existing.getPaymentMethod() != requestedMethod) {
+            throw new AppException(ErrorCode.INVALID_REQUEST,
+                    "Đơn hàng đang có giao dịch chờ thanh toán với phương thức khác");
+        }
+    }
+
+    private PaymentInitRes mapToPaymentInitRes(Payment payment, Order order) {
         return PaymentInitRes.builder()
                 .orderId(order.getId())
                 .orderCode(order.getOrderCode())
-                .paymentUrl(initResult.getPaymentUrl())
-                .transactionCode(initResult.getTransactionCode())
-                .paymentMethod(req.getPaymentMethod())
-                .paymentProvider(initResult.getPaymentProvider())
-                .amount(order.getFinalAmount())
+                .paymentUrl(payment.getPaymentUrl())
+                .transactionCode(payment.getTransactionCode())
+                .paymentMethod(payment.getPaymentMethod())
+                .paymentProvider(payment.getPaymentProvider())
+                .amount(payment.getAmount())
                 .build();
+    }
+
+    private <T> T executeInTx(java.util.function.Supplier<T> action) {
+        if (txTemplate != null) {
+            return txTemplate.execute(status -> action.get());
+        }
+        return action.get();
+    }
+
+    private <T> T executeInRequiresNew(java.util.function.Supplier<T> action) {
+        if (requiresNewTxTemplate != null) {
+            return requiresNewTxTemplate.execute(status -> action.get());
+        }
+        return action.get();
     }
 
     @Override
@@ -221,6 +337,7 @@ public class PaymentServiceImpl implements PaymentService {
 
         // Process based on event status
         if (webhookResult.getEventStatus() == PaymentEventStatus.SUCCESS) {
+            paymentRepository.clearPendingOrderId(order.getId());
             order.transitionTo(OrderStatus.PAID);
             orderRepository.save(order);
 
@@ -250,6 +367,7 @@ public class PaymentServiceImpl implements PaymentService {
             return new VnPayIpnResponse("00", "Confirm Success");
 
         } else if (webhookResult.getEventStatus() == PaymentEventStatus.CANCELLED) {
+            paymentRepository.clearPendingOrderId(order.getId());
             order.transitionTo(OrderStatus.CANCELLED);
             orderRepository.save(order);
 
@@ -271,6 +389,7 @@ public class PaymentServiceImpl implements PaymentService {
             return new VnPayIpnResponse("00", "Confirm Success");
 
         } else if (webhookResult.getEventStatus() == PaymentEventStatus.EXPIRED) {
+            paymentRepository.clearPendingOrderId(order.getId());
             order.transitionTo(OrderStatus.EXPIRED);
             orderRepository.save(order);
 
@@ -293,6 +412,7 @@ public class PaymentServiceImpl implements PaymentService {
             return new VnPayIpnResponse("00", "Confirm Success");
 
         } else {
+            paymentRepository.clearPendingOrderId(order.getId());
             order.transitionTo(OrderStatus.FAILED);
             orderRepository.save(order);
 
@@ -350,6 +470,7 @@ public class PaymentServiceImpl implements PaymentService {
         }
 
         if (webhookResult.getEventStatus() == PaymentEventStatus.SUCCESS) {
+            paymentRepository.clearPendingOrderId(order.getId());
             order.transitionTo(OrderStatus.PAID);
             orderRepository.save(order);
 
@@ -374,6 +495,7 @@ public class PaymentServiceImpl implements PaymentService {
 
             return mapToPaymentRes(payment, order);
         } else {
+            paymentRepository.clearPendingOrderId(order.getId());
             OrderStatus targetStatus = webhookResult.getEventStatus() == PaymentEventStatus.EXPIRED
                     ? OrderStatus.EXPIRED
                     : OrderStatus.FAILED;
@@ -422,6 +544,7 @@ public class PaymentServiceImpl implements PaymentService {
             throw new AppException(ErrorCode.ORDER_INVALID_STATUS);
         }
 
+        paymentRepository.clearPendingOrderId(order.getId());
         String transactionCode = "SIM-" + order.getOrderCode() + "-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase();
         LocalDateTime now = LocalDateTime.now(clock);
 
