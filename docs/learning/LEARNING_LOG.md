@@ -8780,3 +8780,37 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] `gateway.initPayment` chạy ngoài DB transaction và ngoài `PESSIMISTIC_WRITE` lock
 - [x] Retry và concurrent calls hội tụ về cùng `transactionCode` và `paymentUrl`
 - [x] `clearPendingOrderId` dọn `pending_order_id` khi order đóng qua webhook hoặc simulation
+
+
+---
+
+### 09/12/2026 - Bảo mật Payment Return URL với Server-Side Allow-List Validation (#511)
+
+### 1. Mục tiêu
+
+- Chặn Open Redirect qua `PaymentCreateReq.returnUrl` trước khi gọi bất kỳ payment gateway nào.
+- Áp dụng allow-list cho trusted origins (scheme, host, port) và path prefixes, với cấu hình `prod` strict HTTPS và tương thích `dev`/`test`.
+- Giữ nguyên luồng thanh toán hiện có cho các URL hợp lệ hoặc `null`/blank (dùng default của server).
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`PaymentReturnUrlValidator`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/service/PaymentReturnUrlValidator.java): parse `URI`, chặn `userinfo`, backslash, `..`/`%2e`, control chars; khớp chính xác `(scheme, host, effectivePort)` và `allowedPathPrefixes`; ép `https` trong `prod`.
+- Tích hợp fail-fast trong [`PaymentServiceImpl.createPayment`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/service/PaymentServiceImpl.java#L139-L162) và defense-in-depth trong `VnPayPaymentGateway` & `SimulationPaymentGateway`.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- **Targeted Tests** (`PaymentReturnUrlValidatorTest` 33 tests, `PaymentServiceImplTest`, `PaymentInitiationConcurrencyIT`, `TimezoneClockDeterministicBoundaryTest`): **56/56 passed**.
+- **Full Backend Suite** (`mvn -f backend/pom.xml test`): **433/433 passed** (`BUILD SUCCESS`).
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Allow-list `(scheme, host, effectivePort)` và `allowedPathPrefixes`
+- [x] Chặn `javascript:`, `data:`, `@` userinfo, backslash, path traversal, external host/port
+- [x] `prod` bắt buộc `https` và fail-closed khi thiếu trusted origins
+- [x] Từ chối `returnUrl` không hợp lệ trước khi chạm DB hoặc gọi gateway
