@@ -2,7 +2,9 @@ package com.japaneselearning.module_payment.gateway.simulation;
 
 import com.japaneselearning.module_payment.enums.PaymentMethod;
 import com.japaneselearning.module_payment.gateway.*;
+import com.japaneselearning.module_payment.service.PaymentReturnUrlValidator;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.UUID;
@@ -10,6 +12,13 @@ import java.util.UUID;
 @Component
 @RequiredArgsConstructor
 public class SimulationPaymentGateway implements PaymentGateway {
+
+    private PaymentReturnUrlValidator returnUrlValidator;
+
+    @Autowired(required = false)
+    public void setReturnUrlValidator(PaymentReturnUrlValidator returnUrlValidator) {
+        this.returnUrlValidator = returnUrlValidator;
+    }
 
     @Override
     public PaymentMethod getSupportedMethod() {
@@ -19,9 +28,12 @@ public class SimulationPaymentGateway implements PaymentGateway {
     @Override
     public PaymentInitResult initPayment(PaymentInitCommand command) {
         String transactionCode = "SIM-" + command.getOrderCode() + "-" + UUID.randomUUID().toString().replace("-", "").substring(0, 10).toUpperCase();
-        String returnUrl = command.getReturnUrl() != null
-                ? command.getReturnUrl()
-                : "/student/checkout?orderId=" + command.getOrderId();
+        String returnUrl = "/student/checkout?orderId=" + command.getOrderId();
+        if (command.getReturnUrl() != null && !command.getReturnUrl().isBlank()) {
+            returnUrl = returnUrlValidator != null
+                    ? returnUrlValidator.validateAndNormalize(command.getReturnUrl())
+                    : command.getReturnUrl();
+        }
 
         return PaymentInitResult.builder()
                 .paymentUrl(returnUrl)

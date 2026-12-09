@@ -5,6 +5,7 @@ import com.japaneselearning.common.config.DateTimeConfig;
 import com.japaneselearning.module_payment.enums.PaymentMethod;
 import com.japaneselearning.module_payment.gateway.*;
 import com.japaneselearning.module_payment.service.PaymentPayloadSanitizer;
+import com.japaneselearning.module_payment.service.PaymentReturnUrlValidator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -30,6 +31,12 @@ public class VnPayPaymentGateway implements PaymentGateway {
     private final VnPayProperties properties;
     private final PaymentPayloadSanitizer payloadSanitizer;
     private final Clock clock;
+    private PaymentReturnUrlValidator returnUrlValidator;
+
+    @Autowired(required = false)
+    public void setReturnUrlValidator(PaymentReturnUrlValidator returnUrlValidator) {
+        this.returnUrlValidator = returnUrlValidator;
+    }
 
     private static final DateTimeFormatter VNP_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
 
@@ -71,7 +78,13 @@ public class VnPayPaymentGateway implements PaymentGateway {
         vnpParams.put("vnp_OrderInfo", command.getOrderInfo() != null ? command.getOrderInfo() : "Thanh toan don hang " + command.getOrderCode());
         vnpParams.put("vnp_OrderType", properties.getOrderType());
         vnpParams.put("vnp_Locale", "vn");
-        vnpParams.put("vnp_ReturnUrl", command.getReturnUrl() != null ? command.getReturnUrl() : properties.getReturnUrl());
+        String resolvedReturnUrl = properties.getReturnUrl();
+        if (command.getReturnUrl() != null && !command.getReturnUrl().isBlank()) {
+            resolvedReturnUrl = returnUrlValidator != null
+                    ? returnUrlValidator.validateAndNormalize(command.getReturnUrl())
+                    : command.getReturnUrl();
+        }
+        vnpParams.put("vnp_ReturnUrl", resolvedReturnUrl);
         vnpParams.put("vnp_IpAddr", command.getClientIp() != null ? command.getClientIp() : "127.0.0.1");
         vnpParams.put("vnp_CreateDate", createDate);
         vnpParams.put("vnp_ExpireDate", expireDate);
