@@ -7343,3 +7343,20 @@ Trả lời:
 Trả lời:
 - Dùng cột `pending_order_id BIGINT NULL` có ràng buộc `UNIQUE (pending_order_id)`: chỉ gán `order.getId()` khi `status == PENDING` và xóa về `NULL` (`clearPendingOrderId`) khi order chuyển sang trạng thái kết thúc.
 - Vì SQL `UNIQUE` cho phép nhiều `NULL`, bảng `payments` vẫn lưu được nhiều bản ghi `FAILED`/`CANCELLED`/`SUCCESS` cho cùng một order trong khi chặn tuyệt đối 2 bản ghi `PENDING` đồng thời.
+
+
+---
+
+## Payment Return URL Allow-List & Open Redirect Prevention
+
+#### Câu 1: Vì sao kiểm tra `returnUrl.startsWith("http://localhost:5173")` hoặc dùng `java.net.URL` vẫn có thể bị bypass Open Redirect?
+
+Trả lời:
+- `startsWith("http://localhost:5173")` bị bypass bởi `http://localhost:5173.evil.com/checkout` hoặc `http://localhost:5173@evil.com/checkout`.
+- Giải pháp chuẩn là parse bằng `java.net.URI`, từ chối `userinfo` (`@`), backslash, và so khớp chính xác tuple `(scheme, host, effectivePort)` cùng `allowedPathPrefixes` (`equals(prefix)` hoặc `startsWith(prefix + "/")`).
+
+#### Câu 2: Vì sao nên validate `returnUrl` ngay đầu `PaymentServiceImpl.createPayment` trước khi chạm DB/gateway?
+
+Trả lời:
+- Từ chối sớm (`400 INVALID_REQUEST`) giúp không tốn DB connection/lock, không gọi external gateway, và chặn cả trường hợp attacker gửi `returnUrl` độc hại khi retry một order đang `PENDING`.
+- Đồng thời vẫn đặt defense-in-depth trong `VnPayPaymentGateway` và `SimulationPaymentGateway` để bảo vệ ngay cả khi gateway được gọi từ luồng khác.

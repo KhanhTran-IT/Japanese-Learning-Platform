@@ -3723,3 +3723,20 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 2. Tách `createPayment` thành 3 pha: Phase 1 read-only reuse check -> Phase 2 gọi `gateway.initPayment` ngoài DB transaction/lock -> Phase 3 `findByIdForUpdate` + `saveAndFlush` kèm bắt `DataIntegrityViolationException` phục hồi idempotent.
 3. Dọn `pending_order_id = NULL` khi order đóng (`handleVnPayIpn`, `handleGenericWebhook`, `simulatePayment`).
 4. Bổ sung [`PaymentInitiationConcurrencyIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_payment/service/PaymentInitiationConcurrencyIT.java) & [`PaymentServiceImplTest`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_payment/service/PaymentServiceImplTest.java) -> 15/15 targeted và 399/399 backend tests PASS.
+
+
+---
+
+### Bug #094: Unvalidated Client-Supplied returnUrl Enabling Open Redirect in Payment Initiation (#511)
+
+- **Ngày phát hiện:** 09/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🔴 Critical (Bảo mật: `PaymentCreateReq.returnUrl` truyền thẳng vào `vnp_ReturnUrl` và `SimulationPaymentGateway`, cho phép kẻ tấn công chuyển hướng người dùng sang domain độc hại hoặc `javascript:`)
+- **Thành phần ảnh hưởng:**
+  - [`PaymentReturnUrlValidator.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/service/PaymentReturnUrlValidator.java)
+  - [`PaymentServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/service/PaymentServiceImpl.java), [`VnPayPaymentGateway.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/gateway/vnpay/VnPayPaymentGateway.java), [`SimulationPaymentGateway.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/gateway/simulation/SimulationPaymentGateway.java)
+
+**Cách fix:**
+1. Tạo `PaymentReturnUrlValidator` kiểm tra RFC 3986 `URI`, khớp chính xác `(scheme, host, effectivePort)` và `allowedPathPrefixes`, chặn `userinfo` (`@`), backslash, `..`/`%2e%2e`, control chars, và bắt buộc `https` ở profile `prod`.
+2. Gọi `validateAndNormalize` ngay đầu `PaymentServiceImpl.createPayment` (trước DB/gateway) và thêm defense-in-depth trong `VnPayPaymentGateway` & `SimulationPaymentGateway`.
+3. Bổ sung [`PaymentReturnUrlValidatorTest`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_payment/service/PaymentReturnUrlValidatorTest.java) (33 tests) -> 56/56 targeted và 433/433 backend tests PASS.

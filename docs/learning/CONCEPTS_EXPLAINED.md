@@ -12349,3 +12349,15 @@ Khi nhiều request (hoặc nhiều backend instance) cùng gửi 1 refresh toke
    - **Phase 1**: Transaction đọc ngắn kiểm tra quyền, trạng thái order và `findByPendingOrderId`; nếu đã có `PENDING` payment hợp lệ thì trả về ngay `paymentUrl` đã lưu.
    - **Phase 2**: Gọi `gateway.initPayment(...)` **ngoài** transaction để không chiếm HikariCP connection hoặc giữ `PESSIMISTIC_WRITE` lock trên `orders`.
    - **Phase 3**: Transaction ghi ngắn với `findByIdForUpdate`, re-check trạng thái, lưu `Payment` mới và bắt `DataIntegrityViolationException` để trả về bản ghi của request thắng race.
+
+
+---
+
+## 264. Server-Side Return URL Allow-List & Open Redirect Prevention 🟢
+
+### Khái niệm là gì?
+
+Khi client gửi `returnUrl` cho cổng thanh toán (VNPay/redirect), nếu không kiểm tra chặt chẽ ở server, kẻ tấn công có thể tạo link thanh toán chuyển hướng nạn nhân sang trang phishing sau khi thanh toán.
+1. **Strict Origin Tuple `(scheme, host, effectivePort)`**: Khớp chính xác scheme, host (lowercase) và port hiệu dụng (`443` cho `https`, `80` cho `http` khi không ghi port), tránh bypass kiểu `http://localhost:5173.evil.com` hoặc `http://localhost:9999`.
+2. **RFC 3986 `URI` + Anti-Bypass Checks**: Chặn `userinfo` (`@` như `https://localhost:5173@evil.com`), backslash (`\`), non-http(s) (`javascript:`, `data:`), path traversal (`..`, `%2e%2e`, `//`), và kiểm tra path prefix biên ranh giới (`equals(prefix)` hoặc `startsWith(prefix + "/")`).
+3. **Fail-Closed `prod` Defaults**: Trong profile `prod`, bắt buộc `https` bất kể cấu hình, không mở sẵn `localhost`, và từ chối mọi `returnUrl` nếu không có origin tin cậy nào được cấu hình.
