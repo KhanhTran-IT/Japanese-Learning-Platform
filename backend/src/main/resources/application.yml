@@ -90,6 +90,10 @@ app:
     require-https: false
   payment:
     simulation-enabled: ${APP_PAYMENT_SIMULATION_ENABLED:true}
+    return-url:
+      allowed-origins: ${APP_PAYMENT_RETURN_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+      allowed-schemes: ${APP_PAYMENT_RETURN_ALLOWED_SCHEMES:http,https}
+      allowed-path-prefixes: ${APP_PAYMENT_RETURN_ALLOWED_PATHS:/student/checkout,/return}
     retention:
       raw-payload-days: 90
       cron: "0 0 3 * * ?"

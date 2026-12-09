@@ -60,6 +60,10 @@ app:
       window-minutes: 15
   payment:
     simulation-enabled: true
+    return-url:
+      allowed-origins: http://localhost:5173,http://127.0.0.1:5173
+      allowed-schemes: http,https
+      allowed-path-prefixes: /student/checkout,/return
     retention:
       raw-payload-days: 90
       cron: "0 0 3 * * ?"

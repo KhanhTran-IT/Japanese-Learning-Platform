@@ -456,4 +456,27 @@ class PaymentServiceImplTest {
 
         verifyNoInteractions(gatewayRegistry);
     }
+
+    @Test
+    @DisplayName("createPayment: Từ chối returnUrl độc hại hoặc ngoài allow-list trước khi gọi DB hoặc gateway")
+    void createPayment_UntrustedReturnUrl_RejectsBeforeGatewayOrDb() {
+        for (String badUrl : List.of(
+                "https://evil.com/student/checkout/vnpay-return",
+                "javascript:alert(1)",
+                "http://localhost:9999/student/checkout",
+                "http://localhost:5173/admin/users",
+                "http://localhost:5173@evil.com/student/checkout")) {
+            PaymentCreateReq req = PaymentCreateReq.builder()
+                    .orderId(1000L)
+                    .paymentMethod(PaymentMethod.VNPAY)
+                    .returnUrl(badUrl)
+                    .build();
+
+            assertThatThrownBy(() -> paymentService.createPayment(req))
+                    .isInstanceOf(AppException.class)
+                    .satisfies(ex -> assertThat(((AppException) ex).getErrorCode()).isEqualTo(ErrorCode.INVALID_REQUEST));
+        }
+
+        verifyNoInteractions(orderRepository, paymentRepository, gatewayRegistry);
+    }
 }

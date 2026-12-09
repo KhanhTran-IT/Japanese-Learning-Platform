@@ -59,6 +59,7 @@ public class PaymentServiceImpl implements PaymentService {
     private final Clock clock;
     private TransactionTemplate txTemplate;
     private TransactionTemplate requiresNewTxTemplate;
+    private PaymentReturnUrlValidator returnUrlValidator;
 
     @Autowired(required = false)
     public void setTransactionManager(PlatformTransactionManager transactionManager) {
@@ -68,6 +69,15 @@ public class PaymentServiceImpl implements PaymentService {
             requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
             this.requiresNewTxTemplate = requiresNew;
         }
+    }
+
+    @Autowired(required = false)
+    public void setReturnUrlValidator(PaymentReturnUrlValidator returnUrlValidator) {
+        this.returnUrlValidator = returnUrlValidator;
+    }
+
+    private PaymentReturnUrlValidator getEffectiveReturnUrlValidator() {
+        return returnUrlValidator != null ? returnUrlValidator : PaymentReturnUrlValidator.defaultDevValidator();
     }
 
     public PaymentServiceImpl(
@@ -126,6 +136,9 @@ public class PaymentServiceImpl implements PaymentService {
             throw new AppException(ErrorCode.PAYMENT_SIMULATION_DISABLED);
         }
 
+        // Validate returnUrl against server-side allow-list before any DB lookup or gateway call
+        String validatedReturnUrl = getEffectiveReturnUrlValidator().validateAndNormalize(req.getReturnUrl());
+
         // Phase 1: Short read-only validation & idempotent reuse check (no PESSIMISTIC_WRITE lock held)
         PreparedInitiation prepared = executeInTx(() -> preparePaymentInitiation(req));
         if (prepared.existingResponse() != null) {
@@ -140,7 +153,7 @@ public class PaymentServiceImpl implements PaymentService {
                 .amount(prepared.amount())
                 .orderInfo("Thanh toan don hang " + prepared.orderCode())
                 .clientIp("127.0.0.1")
-                .returnUrl(req.getReturnUrl())
+                .returnUrl(validatedReturnUrl)
                 .build();
 
         PaymentInitResult initResult = gateway.initPayment(command);
