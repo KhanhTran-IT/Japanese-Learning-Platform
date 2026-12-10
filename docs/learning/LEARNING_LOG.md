@@ -8814,3 +8814,37 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Chặn `javascript:`, `data:`, `@` userinfo, backslash, path traversal, external host/port
 - [x] `prod` bắt buộc `https` và fail-closed khi thiếu trusted origins
 - [x] Từ chối `returnUrl` không hợp lệ trước khi chạm DB hoặc gọi gateway
+
+
+---
+
+### 10/12/2026 - Harden Enrollment Activation & Reactivation Concurrency (#514)
+
+### 1. Mục tiêu
+
+- Đảm bảo tái kích hoạt enrollment từ `CANCELLED` hoặc `PAUSED` sang `ACTIVE` là nguyên tử trên cả luồng free enrollment và paid payment completion.
+- Chỉ tăng `Course.totalStudents` khi DB xác nhận có chuyển trạng thái thực sự, bảo toàn unique constraint và dữ liệu lịch sử (`progressPercent`).
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`EnrollmentAccessPolicy`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_enrollment/policy/EnrollmentAccessPolicy.java#L25-L45): thêm `REACTIVATABLE_STATUSES` (`CANCELLED`, `PAUSED`) và `canReactivate`.
+- [`CourseEnrollmentRepository.reactivateIfInactive`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_enrollment/repository/CourseEnrollmentRepository.java#L77-L90): conditional `UPDATE` nguyên tử.
+- [`CourseEnrollmentServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_enrollment/service/CourseEnrollmentServiceImpl.java#L56-L81) & [`PaymentServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/service/PaymentServiceImpl.java#L604-L660): chỉ tăng `totalStudents` khi DB xác nhận transition, và cô lập insert mới bằng `REQUIRES_NEW`.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- **Targeted Tests** (`EnrollmentActivationConcurrencyIT`, `CourseEnrollmentIT`, `PaymentServiceImplTest`): **19/19 passed**.
+- **Full Backend Suite** (`mvn -f backend/pom.xml test`): **433/433 passed** (`BUILD SUCCESS`).
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Atomic conditional `UPDATE` cho reactivation `CANCELLED`/`PAUSED` -> `ACTIVE`
+- [x] `Course.totalStudents` chỉ tăng đúng 1 lần khi concurrent new/reactivate
+- [x] Bảo toàn unique constraint `(user_id, course_id)` và `progressPercent` lịch sử
+- [x] Integration tests đa luồng cho free enroll, paid completion và already `ACTIVE`/`COMPLETED`

@@ -3740,3 +3740,22 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 1. Tạo `PaymentReturnUrlValidator` kiểm tra RFC 3986 `URI`, khớp chính xác `(scheme, host, effectivePort)` và `allowedPathPrefixes`, chặn `userinfo` (`@`), backslash, `..`/`%2e%2e`, control chars, và bắt buộc `https` ở profile `prod`.
 2. Gọi `validateAndNormalize` ngay đầu `PaymentServiceImpl.createPayment` (trước DB/gateway) và thêm defense-in-depth trong `VnPayPaymentGateway` & `SimulationPaymentGateway`.
 3. Bổ sung [`PaymentReturnUrlValidatorTest`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_payment/service/PaymentReturnUrlValidatorTest.java) (33 tests) -> 56/56 targeted và 433/433 backend tests PASS.
+
+
+---
+
+### Bug #095: Double-Increment of Course.totalStudents on Concurrent Enrollment Reactivation (#514)
+
+- **Ngày phát hiện:** 10/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🔴 Critical (Toàn vẹn dữ liệu: 2 request đồng thời tái kích hoạt enrollment `CANCELLED`/`PAUSED` đều đọc thấy inactive, cùng `save(ACTIVE)` và cùng gọi `incrementTotalStudents` -> đếm trùng `totalStudents`)
+- **Thành phần ảnh hưởng:**
+  - [`CourseEnrollmentServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_enrollment/service/CourseEnrollmentServiceImpl.java)
+  - [`PaymentServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/service/PaymentServiceImpl.java)
+  - [`CourseEnrollmentRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_enrollment/repository/CourseEnrollmentRepository.java), [`EnrollmentAccessPolicy.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_enrollment/policy/EnrollmentAccessPolicy.java)
+
+**Cách fix:**
+1. Thêm `EnrollmentAccessPolicy.REACTIVATABLE_STATUSES` (`CANCELLED`, `PAUSED`) và `canReactivate`.
+2. Thêm `CourseEnrollmentRepository.reactivateIfInactive` dùng conditional `UPDATE ... WHERE user.id = :userId AND course.id = :courseId AND status IN :reactivatableStatuses`.
+3. Chỉ gọi `courseRepository.incrementTotalStudents` khi `reactivateIfInactive == 1` hoặc `saveAndFlush(newEnrollment)` thành công; bọc insert mới trong `REQUIRES_NEW` ở `PaymentServiceImpl` để tránh rollback transaction thanh toán khi 2 order cùng insert 1 `(userId, courseId)`.
+4. Bổ sung [`EnrollmentActivationConcurrencyIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_enrollment/service/EnrollmentActivationConcurrencyIT.java) -> 19/19 targeted và 433/433 backend tests PASS.
