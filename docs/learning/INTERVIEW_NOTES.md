@@ -7360,3 +7360,20 @@ Trả lời:
 Trả lời:
 - Từ chối sớm (`400 INVALID_REQUEST`) giúp không tốn DB connection/lock, không gọi external gateway, và chặn cả trường hợp attacker gửi `returnUrl` độc hại khi retry một order đang `PENDING`.
 - Đồng thời vẫn đặt defense-in-depth trong `VnPayPaymentGateway` và `SimulationPaymentGateway` để bảo vệ ngay cả khi gateway được gọi từ luồng khác.
+
+
+---
+
+## Concurrency-Safe Enrollment Reactivation & TotalStudents Counter
+
+#### Câu 1: Vì sao `saveAndFlush` trên một enrollment đang `CANCELLED` không thể chống double-increment `Course.totalStudents` khi có 2 request đồng thời?
+
+Trả lời:
+- `DataIntegrityViolationException` chỉ xảy ra khi `INSERT` vi phạm `UNIQUE (user_id, course_id)`, còn tái kích hoạt là `UPDATE` trên bản ghi đã tồn tại nên cả 2 transaction đều `saveAndFlush` thành công và đều gọi `incrementTotalStudents`.
+- Dùng conditional `UPDATE ... WHERE status IN ('CANCELLED', 'PAUSED')` ép DB chỉ trả về `1` cho đúng 1 caller thực sự chuyển trạng thái; caller còn lại nhận `0` và không tăng `totalStudents`.
+
+#### Câu 2: Vì sao `PaymentServiceImpl.activateEnrollmentsForOrder` cần `REQUIRES_NEW` khi insert `CourseEnrollment` mới?
+
+Trả lời:
+- Nếu `saveAndFlush(newEnrollment)` ném `DataIntegrityViolationException` trực tiếp trong transaction thanh toán chính (`@Transactional`), Hibernate/Spring sẽ đánh dấu transaction chính là `rollback-only`, làm hỏng luôn việc ghi nhận `Order -> PAID` và `Payment -> SUCCESS`.
+- Chạy `saveAndFlush` trong `REQUIRES_NEW` cô lập lỗi duplicate insert, giữ transaction thanh toán bên ngoài commit an toàn.

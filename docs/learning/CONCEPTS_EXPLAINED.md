@@ -12361,3 +12361,18 @@ Khi client gửi `returnUrl` cho cổng thanh toán (VNPay/redirect), nếu khô
 1. **Strict Origin Tuple `(scheme, host, effectivePort)`**: Khớp chính xác scheme, host (lowercase) và port hiệu dụng (`443` cho `https`, `80` cho `http` khi không ghi port), tránh bypass kiểu `http://localhost:5173.evil.com` hoặc `http://localhost:9999`.
 2. **RFC 3986 `URI` + Anti-Bypass Checks**: Chặn `userinfo` (`@` như `https://localhost:5173@evil.com`), backslash (`\`), non-http(s) (`javascript:`, `data:`), path traversal (`..`, `%2e%2e`, `//`), và kiểm tra path prefix biên ranh giới (`equals(prefix)` hoặc `startsWith(prefix + "/")`).
 3. **Fail-Closed `prod` Defaults**: Trong profile `prod`, bắt buộc `https` bất kể cấu hình, không mở sẵn `localhost`, và từ chối mọi `returnUrl` nếu không có origin tin cậy nào được cấu hình.
+
+
+---
+
+## 265. Atomic Conditional Reactivation & `REQUIRES_NEW` Insert Isolation 🟢
+
+### Khái niệm là gì?
+
+Khi kích hoạt/tái kích hoạt `CourseEnrollment` đồng thời (free enroll hoặc 2 paid order hoàn tất cùng lúc):
+1. **Conditional `UPDATE` (`reactivateIfInactive`)**:
+   - `UPDATE CourseEnrollment SET status = ACTIVE WHERE user_id = :u AND course_id = :c AND status IN ('CANCELLED', 'PAUSED')`.
+   - DB row lock đảm bảo chỉ **1** request nhận `updated == 1` và được phép gọi `incrementTotalStudents(courseId)`.
+2. **`REQUIRES_NEW` Insert Isolation**:
+   - Khi 2 paid order khác nhau cùng insert mới `(userId, courseId)` vào bảng có `UNIQUE (user_id, course_id)`, request thua cuộc gặp `DataIntegrityViolationException`.
+   - Bọc `saveAndFlush(newEnrollment)` trong `PROPAGATION_REQUIRES_NEW` giúp chỉ sub-transaction insert bị rollback, không làm hỏng transaction thanh toán (`Order -> PAID`, `Payment -> SUCCESS`) ở bên ngoài.
