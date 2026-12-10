@@ -23,10 +23,25 @@ public final class EnrollmentAccessPolicy {
     );
 
     /**
+     * Statuses that do not grant course access and may be atomically reactivated to ACTIVE.
+     */
+    public static final Set<EnrollmentStatus> REACTIVATABLE_STATUSES = Set.of(
+            EnrollmentStatus.CANCELLED,
+            EnrollmentStatus.PAUSED
+    );
+
+    /**
      * Determines whether the given status grants active course access.
      */
     public static boolean hasAccess(EnrollmentStatus status) {
         return status != null && ACCESSIBLE_STATUSES.contains(status);
+    }
+
+    /**
+     * Determines whether the given status represents an inactive enrollment eligible for reactivation.
+     */
+    public static boolean canReactivate(EnrollmentStatus status) {
+        return status != null && REACTIVATABLE_STATUSES.contains(status);
     }
 
     /**

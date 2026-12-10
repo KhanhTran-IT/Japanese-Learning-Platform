@@ -60,18 +60,25 @@ public class CourseEnrollmentServiceImpl implements CourseEnrollmentService {
             if (EnrollmentAccessPolicy.hasAccess(existing.getStatus())) {
                 throw new AppException(ErrorCode.USER_ALREADY_ENROLLED);
             }
-            // Tái kích hoạt bản ghi lịch sử đã bị hủy hoặc tạm dừng mà không xóa bản ghi cũ
-            existing.setStatus(EnrollmentStatus.ACTIVE);
-            try {
-                enrollmentRepository.saveAndFlush(existing);
-                courseRepository.incrementTotalStudents(courseId);
-
-                auditService.record(AuditAction.COURSE_ENROLLMENT_CREATE, "COURSE", String.valueOf(courseId),
-                        AuditOutcome.SUCCESS, Map.of("courseTitle", course.getTitle() != null ? course.getTitle() : "", "type", "FREE_REACTIVATE"));
-                return;
-            } catch (DataIntegrityViolationException ex) {
+            if (!EnrollmentAccessPolicy.canReactivate(existing.getStatus())) {
                 throw new AppException(ErrorCode.USER_ALREADY_ENROLLED);
             }
+
+            // Tái kích hoạt nguyên tử từ CANCELLED/PAUSED -> ACTIVE; chỉ tăng totalStudents khi DB xác nhận chuyển trạng thái
+            int reactivated = enrollmentRepository.reactivateIfInactive(
+                    user.getId(),
+                    courseId,
+                    EnrollmentStatus.ACTIVE,
+                    EnrollmentAccessPolicy.REACTIVATABLE_STATUSES
+            );
+            if (reactivated == 0) {
+                throw new AppException(ErrorCode.USER_ALREADY_ENROLLED);
+            }
+
+            courseRepository.incrementTotalStudents(courseId);
+            auditService.record(AuditAction.COURSE_ENROLLMENT_CREATE, "COURSE", String.valueOf(courseId),
+                    AuditOutcome.SUCCESS, Map.of("courseTitle", course.getTitle() != null ? course.getTitle() : "", "type", "FREE_REACTIVATE"));
+            return;
         }
 
         if (enrollmentRepository.existsByUserIdAndCourseIdAndStatusIn(user.getId(), courseId, EnrollmentAccessPolicy.ACCESSIBLE_STATUSES)) {
