@@ -73,4 +73,20 @@ public interface CourseEnrollmentRepository extends JpaRepository<CourseEnrollme
     int updateProgressPercent(@Param("userId") Long userId,
                               @Param("courseId") Long courseId,
                               @Param("percent") Integer percent);
+
+    /**
+     * Atomically transitions a reactivatable enrollment (CANCELLED or PAUSED) to ACTIVE.
+     * Returns 1 only when the database confirms a real state transition.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE CourseEnrollment e " +
+           "SET e.status = :activeStatus " +
+           "WHERE e.user.id = :userId " +
+           "  AND e.course.id = :courseId " +
+           "  AND e.status IN :reactivatableStatuses")
+    int reactivateIfInactive(
+            @Param("userId") Long userId,
+            @Param("courseId") Long courseId,
+            @Param("activeStatus") EnrollmentStatus activeStatus,
+            @Param("reactivatableStatuses") Collection<EnrollmentStatus> reactivatableStatuses);
 }

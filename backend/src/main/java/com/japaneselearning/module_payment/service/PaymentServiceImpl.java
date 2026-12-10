@@ -615,24 +615,47 @@ public class PaymentServiceImpl implements PaymentService {
             Optional<CourseEnrollment> existingOpt = enrollmentRepository.findByUserIdAndCourseId(user.getId(), course.getId());
             if (existingOpt.isPresent()) {
                 CourseEnrollment existing = existingOpt.get();
-                if (!EnrollmentAccessPolicy.hasAccess(existing.getStatus())) {
-                    existing.setStatus(EnrollmentStatus.ACTIVE);
-                    enrollmentRepository.save(existing);
+                if (EnrollmentAccessPolicy.canReactivate(existing.getStatus())) {
+                    int reactivated = enrollmentRepository.reactivateIfInactive(
+                            user.getId(),
+                            course.getId(),
+                            EnrollmentStatus.ACTIVE,
+                            EnrollmentAccessPolicy.REACTIVATABLE_STATUSES
+                    );
+                    if (reactivated == 1) {
+                        courseRepository.incrementTotalStudents(course.getId());
+                        auditService.record(AuditAction.COURSE_ENROLLMENT_CREATE, "COURSE", String.valueOf(course.getId()),
+                                AuditOutcome.SUCCESS, Map.of("orderId", order.getId(), "courseTitle", course.getTitle() != null ? course.getTitle() : "", "userId", user.getId(), "type", "PAID_REACTIVATE"));
+                    }
+                }
+                continue;
+            }
+
+            CourseEnrollment newEnrollment = CourseEnrollment.builder()
+                    .user(user)
+                    .course(course)
+                    .status(EnrollmentStatus.ACTIVE)
+                    .progressPercent(0)
+                    .build();
+
+            try {
+                executeInRequiresNew(() -> enrollmentRepository.saveAndFlush(newEnrollment));
+                courseRepository.incrementTotalStudents(course.getId());
+                auditService.record(AuditAction.COURSE_ENROLLMENT_CREATE, "COURSE", String.valueOf(course.getId()),
+                        AuditOutcome.SUCCESS, Map.of("orderId", order.getId(), "courseTitle", course.getTitle() != null ? course.getTitle() : "", "userId", user.getId(), "type", "PAID_NEW"));
+            } catch (DataIntegrityViolationException raceEx) {
+                // Another concurrent transaction inserted the enrollment row for (userId, courseId)
+                int reactivated = enrollmentRepository.reactivateIfInactive(
+                        user.getId(),
+                        course.getId(),
+                        EnrollmentStatus.ACTIVE,
+                        EnrollmentAccessPolicy.REACTIVATABLE_STATUSES
+                );
+                if (reactivated == 1) {
                     courseRepository.incrementTotalStudents(course.getId());
                     auditService.record(AuditAction.COURSE_ENROLLMENT_CREATE, "COURSE", String.valueOf(course.getId()),
                             AuditOutcome.SUCCESS, Map.of("orderId", order.getId(), "courseTitle", course.getTitle() != null ? course.getTitle() : "", "userId", user.getId(), "type", "PAID_REACTIVATE"));
                 }
-            } else {
-                CourseEnrollment newEnrollment = CourseEnrollment.builder()
-                        .user(user)
-                        .course(course)
-                        .status(EnrollmentStatus.ACTIVE)
-                        .progressPercent(0)
-                        .build();
-                enrollmentRepository.save(newEnrollment);
-                courseRepository.incrementTotalStudents(course.getId());
-                auditService.record(AuditAction.COURSE_ENROLLMENT_CREATE, "COURSE", String.valueOf(course.getId()),
-                        AuditOutcome.SUCCESS, Map.of("orderId", order.getId(), "courseTitle", course.getTitle() != null ? course.getTitle() : "", "userId", user.getId(), "type", "PAID_NEW"));
             }
         }
     }

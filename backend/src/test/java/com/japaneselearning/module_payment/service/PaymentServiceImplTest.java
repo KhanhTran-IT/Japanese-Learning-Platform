@@ -145,6 +145,7 @@ class PaymentServiceImplTest {
             p.setCreatedAt(LocalDateTime.now());
             return p;
         });
+        when(enrollmentRepository.saveAndFlush(any(CourseEnrollment.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         PaymentRes result = paymentService.simulatePayment(1000L);
 
@@ -159,7 +160,7 @@ class PaymentServiceImplTest {
 
         assertThat(pendingOrder.getStatus()).isEqualTo(OrderStatus.PAID);
         verify(orderRepository).save(pendingOrder);
-        verify(enrollmentRepository).save(any(CourseEnrollment.class));
+        verify(enrollmentRepository).saveAndFlush(any(CourseEnrollment.class));
         verify(courseRepository).incrementTotalStudents(10L);
     }
 
@@ -177,6 +178,9 @@ class PaymentServiceImplTest {
         when(userRepository.findByEmail("student@example.com")).thenReturn(Optional.of(student));
         when(orderRepository.findByIdForUpdate(1000L)).thenReturn(Optional.of(pendingOrder));
         when(enrollmentRepository.findByUserIdAndCourseId(1L, 10L)).thenReturn(Optional.of(cancelledEnrollment));
+        when(enrollmentRepository.reactivateIfInactive(1L, 10L, EnrollmentStatus.ACTIVE,
+                com.japaneselearning.module_enrollment.policy.EnrollmentAccessPolicy.REACTIVATABLE_STATUSES))
+                .thenReturn(1);
 
         when(paymentRepository.save(any(Payment.class))).thenAnswer(invocation -> {
             Payment p = invocation.getArgument(0);
@@ -187,8 +191,8 @@ class PaymentServiceImplTest {
         PaymentRes result = paymentService.simulatePayment(1000L);
 
         assertThat(result.getStatus()).isEqualTo(PaymentStatus.SUCCESS);
-        assertThat(cancelledEnrollment.getStatus()).isEqualTo(EnrollmentStatus.ACTIVE);
-        verify(enrollmentRepository).save(cancelledEnrollment);
+        verify(enrollmentRepository).reactivateIfInactive(1L, 10L, EnrollmentStatus.ACTIVE,
+                com.japaneselearning.module_enrollment.policy.EnrollmentAccessPolicy.REACTIVATABLE_STATUSES);
         verify(courseRepository).incrementTotalStudents(10L);
     }
 
