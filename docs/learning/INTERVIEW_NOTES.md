@@ -7377,3 +7377,20 @@ Trả lời:
 Trả lời:
 - Nếu `saveAndFlush(newEnrollment)` ném `DataIntegrityViolationException` trực tiếp trong transaction thanh toán chính (`@Transactional`), Hibernate/Spring sẽ đánh dấu transaction chính là `rollback-only`, làm hỏng luôn việc ghi nhận `Order -> PAID` và `Payment -> SUCCESS`.
 - Chạy `saveAndFlush` trong `REQUIRES_NEW` cô lập lỗi duplicate insert, giữ transaction thanh toán bên ngoài commit an toàn.
+
+
+---
+
+## Public Course Detail Projections & Bounded Curriculum Pagination
+
+#### Câu 1: Vì sao việc dùng `LessonPublicMetadataProjection` + `LessonPreviewPayloadProjection` tốt hơn việc load entity `Lesson` rồi trả `null` ở DTO?
+
+Trả lời:
+- Nếu load full entity `Lesson`, Hibernate vẫn thực hiện `SELECT` toàn bộ cột `LONGTEXT content`, `videoUrl`, `audioUrl` của hàng trăm bài học từ DB qua network và cấp phát String lớn trên heap JVM chỉ để... vứt bỏ.
+- Tách 2 projection đảm bảo SQL không bao giờ đọc các cột nặng hoặc nhạy cảm cho bài `isPreview = false`, giảm đáng kể DB I/O, bộ nhớ JVM và loại bỏ nguy cơ rò rỉ dữ liệu nếu mapper thay đổi.
+
+#### Câu 2: Làm sao tối ưu query cho khóa học lớn mà không làm gãy frontend (`CourseDetailPage.vue`) đang dùng `GET /api/v1/courses/{slug}`?
+
+Trả lời:
+- Giữ nguyên cấu trúc JSON của `GET /api/v1/courses/{slug}` (`sections`, `lessons`, `isPreview`, `isEnrolled`, `lastLessonId`) bằng cách thay nguồn dữ liệu bên dưới sang projection nhẹ, nên frontend không cần sửa đổi.
+- Đồng thời cung cấp thêm endpoint phân trang `GET /api/v1/courses/{slug}/curriculum` với page size bị clamp trong `[1, 100]` (mặc định `50`) để hỗ trợ tải curriculum theo trang khi cần mở rộng.

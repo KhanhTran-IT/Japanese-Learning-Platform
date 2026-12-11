@@ -3759,3 +3759,22 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 2. Thêm `CourseEnrollmentRepository.reactivateIfInactive` dùng conditional `UPDATE ... WHERE user.id = :userId AND course.id = :courseId AND status IN :reactivatableStatuses`.
 3. Chỉ gọi `courseRepository.incrementTotalStudents` khi `reactivateIfInactive == 1` hoặc `saveAndFlush(newEnrollment)` thành công; bọc insert mới trong `REQUIRES_NEW` ở `PaymentServiceImpl` để tránh rollback transaction thanh toán khi 2 order cùng insert 1 `(userId, courseId)`.
 4. Bổ sung [`EnrollmentActivationConcurrencyIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_enrollment/service/EnrollmentActivationConcurrencyIT.java) -> 19/19 targeted và 433/433 backend tests PASS.
+
+
+---
+
+### Bug #096: Unbounded Entity Loading and Non-Preview LONGTEXT Fetching in Public Course Detail (#517)
+
+- **Ngày phát hiện:** 11/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟠 High (Hiệu năng & An toàn dữ liệu: `getCourseDetailBySlug` tải toàn bộ JPA entity `CourseSection` và `Lesson`, kéo cả cột `LONGTEXT content`, `videoUrl`, `audioUrl` của các bài học không phải preview lên JVM rồi mới lọc bỏ ở tầng service)
+- **Thành phần ảnh hưởng:**
+  - [`CoursePublicServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/service/CoursePublicServiceImpl.java)
+  - [`CourseSectionRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseSectionRepository.java), [`LessonRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/LessonRepository.java)
+  - [`CoursePublicController.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/controller/CoursePublicController.java)
+
+**Cách fix:**
+1. Tạo `SectionPublicProjection` và `LessonPublicMetadataProjection` (chỉ lấy metadata curriculum, loại bỏ `content`, `videoUrl`, `audioUrl`) cho luồng `getCourseDetailBySlug`.
+2. Tách `LessonPreviewPayloadProjection` (`id`, `content`, `videoUrl`) và chỉ query khi khóa học/trang có bài `isPreview = true` để SQL không bao giờ đọc `LONGTEXT`/media của bài học trả phí.
+3. Bổ sung endpoint phân trang giới hạn `GET /api/v1/courses/{slug}/curriculum` (`@PageableDefault(size = 50)`, clamp page size trong `[1, 100]`) trong khi giữ nguyên contract `GET /api/v1/courses/{slug}` cho frontend.
+4. Bổ sung [`CourseDetailCurriculumPerformanceAndSecurityIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_course/service/CourseDetailCurriculumPerformanceAndSecurityIT.java) & [`CoursePublicServiceImplTest`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_course/service/CoursePublicServiceImplTest.java) -> 8/8 targeted và 435/435 backend tests PASS.

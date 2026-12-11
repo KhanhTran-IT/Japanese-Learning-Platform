@@ -12376,3 +12376,20 @@ Khi kích hoạt/tái kích hoạt `CourseEnrollment` đồng thời (free enrol
 2. **`REQUIRES_NEW` Insert Isolation**:
    - Khi 2 paid order khác nhau cùng insert mới `(userId, courseId)` vào bảng có `UNIQUE (user_id, course_id)`, request thua cuộc gặp `DataIntegrityViolationException`.
    - Bọc `saveAndFlush(newEnrollment)` trong `PROPAGATION_REQUIRES_NEW` giúp chỉ sub-transaction insert bị rollback, không làm hỏng transaction thanh toán (`Order -> PAID`, `Payment -> SUCCESS`) ở bên ngoài.
+
+
+---
+
+## 266. Lightweight Projections, Preview Payload Isolation & Bounded Curriculum Pagination 🟢
+
+### Khái niệm là gì?
+
+Khi một khóa học có hàng trăm bài học (`Lesson`) chứa `LONGTEXT content` và URL media (`videoUrl`, `audioUrl`), việc load toàn bộ JPA entity để render trang chi tiết khóa học gây tốn I/O DB, tốn heap JVM và tăng rủi ro rò rỉ dữ liệu nếu mapper sơ suất:
+1. **Interface-Based Metadata Projection (`LessonPublicMetadataProjection`)**:
+   - JPQL `SELECT` chỉ chọn các cột nhẹ (`id`, `sectionId`, `title`, `slug`, `isPreview`, `sortOrder`, `durationMinutes`), không kéo `content`, `videoUrl`, `audioUrl` từ database cho các bài học thường.
+   - Không tạo managed JPA entity trong persistence context, giảm chi phí dirty-checking của Hibernate.
+2. **Preview Payload Isolation (`LessonPreviewPayloadProjection`)**:
+   - Chỉ khi danh sách metadata có bài học `isPreview = true`, service mới chạy thêm 1 query nhỏ lấy `(id, content, videoUrl)` cho đúng các bài preview (`WHERE l.isPreview = true`).
+   - Vừa giữ nguyên contract `GET /api/v1/courses/{slug}` (bài preview vẫn có `content`/`videoUrl`), vừa đảm bảo nội dung bài trả phí không bao giờ rời khỏi DB.
+3. **Bounded Curriculum Endpoint (`GET /api/v1/courses/{slug}/curriculum`)**:
+   - Dùng `Pageable` với `countQuery` tách riêng và clamp page size trong `[1, 100]` (mặc định `50`) để client/API caller không thể yêu cầu `size=10000` gây OOM hoặc response quá lớn.
