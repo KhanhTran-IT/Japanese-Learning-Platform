@@ -8848,3 +8848,39 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] `Course.totalStudents` chỉ tăng đúng 1 lần khi concurrent new/reactivate
 - [x] Bảo toàn unique constraint `(user_id, course_id)` và `progressPercent` lịch sử
 - [x] Integration tests đa luồng cho free enroll, paid completion và already `ACTIVE`/`COMPLETED`
+
+
+---
+
+### 11/12/2026 - Tối ưu Public Course Detail & Bounded Curriculum Endpoint (#517)
+
+### 1. Mục tiêu
+
+- Thay thế việc load full JPA entity `CourseSection` và `Lesson` trong luồng public course detail bằng lightweight projections.
+- Ngăn tuyệt đối việc query các cột `LONGTEXT content` và media (`videoUrl`, `audioUrl`) cho các bài học không phải preview (`isPreview = false`).
+- Bổ sung endpoint phân trang giới hạn cho curriculum trong khi giữ nguyên tương thích API và quy tắc hiển thị/truy cập của `GET /api/v1/courses/{slug}`.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`CourseSectionRepository`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseSectionRepository.java): thêm `SectionPublicProjection` và query `findPublishedPublicSectionsByCourseId`.
+- [`LessonRepository`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/LessonRepository.java): tách `LessonPublicMetadataProjection` và `LessonPreviewPayloadProjection` cùng bản phân trang `findPublishedPublicLessonMetadataPageByCourseId`.
+- [`CoursePublicServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/service/CoursePublicServiceImpl.java) & [`CoursePublicController`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/controller/CoursePublicController.java): refactor `getCourseDetailBySlug` sang projection + preview-only payload lookup, và thêm `GET /api/v1/courses/{slug}/curriculum` clamp page size trong `[1, 100]` (mặc định `50`).
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- **Targeted Tests** (`CoursePublicServiceImplTest`, `CourseDetailCurriculumPerformanceAndSecurityIT`): **8/8 passed** (xác minh `<= 5` prepared statements cho khóa học 300 bài / 20 chương, bài non-preview không lộ `content`/`videoUrl`, clamp `size=500` về `100`).
+- **Full Backend Suite** (`mvn -f backend/pom.xml test`): **435/435 passed** (`BUILD SUCCESS`).
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Dùng `SectionPublicProjection` và `LessonPublicMetadataProjection` thay cho full entity loading
+- [x] Cô lập `LONGTEXT content` và `videoUrl` chỉ query cho bài `isPreview = true`
+- [x] Bounded endpoint `GET /api/v1/courses/{slug}/curriculum` (`[1, 100]`, default `50`)
+- [x] Giữ nguyên contract `GET /api/v1/courses/{slug}` nên không cần sửa frontend (`CourseDetailPage.vue`)
+- [x] Regression & performance IT kiểm chứng số lượng SQL query và bảo mật nội dung bài học
