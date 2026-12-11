@@ -2,7 +2,9 @@ package com.japaneselearning.module_course.service;
 
 import com.japaneselearning.common.exception.AppException;
 import com.japaneselearning.common.exception.ErrorCode;
+import com.japaneselearning.module_course.dto.publics.CourseDetailPublicRes;
 import com.japaneselearning.module_course.dto.publics.CoursePublicRes;
+import com.japaneselearning.module_course.dto.publics.LessonPublicRes;
 import com.japaneselearning.module_course.entity.Course;
 import com.japaneselearning.module_course.enums.CourseLevel;
 import com.japaneselearning.module_course.enums.CourseStatus;
@@ -135,5 +137,91 @@ class CoursePublicServiceImplTest {
         assertThatThrownBy(() -> coursePublicService.getPublishedCourses(null, null, "VIP", PageRequest.of(0, 10)))
                 .isInstanceOf(AppException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_REQUEST);
+    }
+
+    @Test
+    @DisplayName("getCourseDetailBySlug uses lightweight projections and exposes content only for preview lessons")
+    void getCourseDetailBySlug_usesLightweightProjectionsAndProtectsNonPreviewContent() {
+        when(courseRepository.findBySlugAndStatus("n5-grammar", CourseStatus.PUBLISHED))
+                .thenReturn(java.util.Optional.of(sampleCourse));
+
+        CourseSectionRepository.SectionPublicProjection secProj = new CourseSectionRepository.SectionPublicProjection() {
+            @Override public Long getId() { return 1L; }
+            @Override public String getTitle() { return "Section 1"; }
+            @Override public String getDescription() { return "Desc 1"; }
+            @Override public Integer getSortOrder() { return 1; }
+        };
+
+        LessonRepository.LessonPublicMetadataProjection previewMeta = lessonMeta(10L, 1L, "Preview", "preview", true, 1, 12);
+        LessonRepository.LessonPublicMetadataProjection lockedMeta = lessonMeta(11L, 1L, "Locked", "locked", false, 2, 20);
+
+        LessonRepository.LessonPreviewPayloadProjection previewPayload = new LessonRepository.LessonPreviewPayloadProjection() {
+            @Override public Long getId() { return 10L; }
+            @Override public String getContent() { return "Preview content"; }
+            @Override public String getVideoUrl() { return "https://cdn.example.com/preview.mp4"; }
+        };
+
+        when(courseSectionRepository.findPublishedPublicSectionsByCourseId(100L, CourseStatus.PUBLISHED))
+                .thenReturn(List.of(secProj));
+        when(lessonRepository.findPublishedPublicLessonMetadataByCourseId(100L, CourseStatus.PUBLISHED, CourseStatus.PUBLISHED))
+                .thenReturn(List.of(previewMeta, lockedMeta));
+        when(lessonRepository.findPublishedPreviewPayloadsByCourseId(100L, CourseStatus.PUBLISHED, CourseStatus.PUBLISHED))
+                .thenReturn(List.of(previewPayload));
+
+        CourseDetailPublicRes res = coursePublicService.getCourseDetailBySlug("n5-grammar");
+
+        assertThat(res.getSections()).hasSize(1);
+        assertThat(res.getSections().get(0).getLessons()).hasSize(2);
+
+        LessonPublicRes previewRes = res.getSections().get(0).getLessons().get(0);
+        assertThat(previewRes.getContent()).isEqualTo("Preview content");
+        assertThat(previewRes.getVideoUrl()).isEqualTo("https://cdn.example.com/preview.mp4");
+        assertThat(previewRes.getDurationMinutes()).isEqualTo(12);
+
+        LessonPublicRes lockedRes = res.getSections().get(0).getLessons().get(1);
+        assertThat(lockedRes.getContent()).isNull();
+        assertThat(lockedRes.getVideoUrl()).isNull();
+        assertThat(lockedRes.getDurationMinutes()).isEqualTo(20);
+
+        // Legacy heavy entity loaders must never be invoked
+        verify(courseSectionRepository, never()).findByCourseIdAndStatusOrderBySortOrderAsc(any(), any());
+        verify(lessonRepository, never()).findByCourseIdAndStatusAndSectionStatusOrderBySortOrderAsc(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("getPublishedCourseCurriculum clamps page size to 100 and masks non-preview payloads")
+    void getPublishedCourseCurriculum_clampsPageSizeAndProtectsNonPreview() {
+        when(courseRepository.findBySlugAndStatus("n5-grammar", CourseStatus.PUBLISHED))
+                .thenReturn(java.util.Optional.of(sampleCourse));
+
+        LessonRepository.LessonPublicMetadataProjection lockedMeta = lessonMeta(11L, 1L, "Locked", "locked", false, 2, 20);
+        when(lessonRepository.findPublishedPublicLessonMetadataPageByCourseId(
+                eq(100L), eq(CourseStatus.PUBLISHED), eq(CourseStatus.PUBLISHED), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(lockedMeta)));
+
+        Page<LessonPublicRes> page = coursePublicService.getPublishedCourseCurriculum("n5-grammar", PageRequest.of(0, 500));
+
+        assertThat(page.getContent()).hasSize(1);
+        assertThat(page.getContent().get(0).getContent()).isNull();
+        assertThat(page.getContent().get(0).getVideoUrl()).isNull();
+
+        ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);
+        verify(lessonRepository).findPublishedPublicLessonMetadataPageByCourseId(
+                eq(100L), eq(CourseStatus.PUBLISHED), eq(CourseStatus.PUBLISHED), pageableCaptor.capture());
+        assertThat(pageableCaptor.getValue().getPageSize()).isEqualTo(100);
+        verify(lessonRepository, never()).findPublishedPreviewPayloadsByLessonIds(any(), any(), any());
+    }
+
+    private LessonRepository.LessonPublicMetadataProjection lessonMeta(
+            Long id, Long sectionId, String title, String slug, boolean preview, int sortOrder, int durationMinutes) {
+        return new LessonRepository.LessonPublicMetadataProjection() {
+            @Override public Long getId() { return id; }
+            @Override public Long getSectionId() { return sectionId; }
+            @Override public String getTitle() { return title; }
+            @Override public String getSlug() { return slug; }
+            @Override public Boolean getIsPreview() { return preview; }
+            @Override public Integer getSortOrder() { return sortOrder; }
+            @Override public Integer getDurationMinutes() { return durationMinutes; }
+        };
     }
 }

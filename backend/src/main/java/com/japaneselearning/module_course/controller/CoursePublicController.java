@@ -3,6 +3,7 @@ package com.japaneselearning.module_course.controller;
 import com.japaneselearning.common.response.ApiResponse;
 import com.japaneselearning.module_course.dto.publics.CourseDetailPublicRes;
 import com.japaneselearning.module_course.dto.publics.CoursePublicRes;
+import com.japaneselearning.module_course.dto.publics.LessonPublicRes;
 import com.japaneselearning.module_course.service.CoursePublicService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -34,5 +35,14 @@ public class CoursePublicController {
     @Operation(summary = "Get course details by slug", description = "Get full course details including sections and lessons. Hides sensitive lesson data if not previewable.")
     public ApiResponse<CourseDetailPublicRes> getCourseDetailBySlug(@PathVariable String slug) {
         return ApiResponse.success("Lấy chi tiết khóa học thành công", coursePublicService.getCourseDetailBySlug(slug));
+    }
+
+    @GetMapping("/{slug}/curriculum")
+    @Operation(summary = "Get paginated course curriculum", description = "Get a bounded paginated list of published lessons for a published course, hiding protected lesson content.")
+    public ApiResponse<Page<LessonPublicRes>> getCourseCurriculum(
+            @PathVariable String slug,
+            @PageableDefault(size = 50, page = 0) Pageable pageable) {
+        return ApiResponse.success("Lấy giáo trình khóa học thành công",
+                coursePublicService.getPublishedCourseCurriculum(slug, pageable));
     }
 }
