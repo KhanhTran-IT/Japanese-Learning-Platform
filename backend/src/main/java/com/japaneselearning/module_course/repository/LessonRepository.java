@@ -56,6 +56,82 @@ public interface LessonRepository extends JpaRepository<Lesson, Long> {
             @org.springframework.data.repository.query.Param("lessonStatus") com.japaneselearning.module_course.enums.CourseStatus lessonStatus,
             @org.springframework.data.repository.query.Param("sectionStatus") com.japaneselearning.module_course.enums.CourseStatus sectionStatus);
 
+    /**
+     * Metadata-only projection for public course detail and curriculum listing.
+     * Deliberately excludes LONGTEXT content and media URLs so non-preview payloads are never fetched.
+     */
+    interface LessonPublicMetadataProjection {
+        Long getId();
+        Long getSectionId();
+        String getTitle();
+        String getSlug();
+        Boolean getIsPreview();
+        Integer getSortOrder();
+        Integer getDurationMinutes();
+    }
+
+    /**
+     * Lightweight projection fetching content and videoUrl exclusively for previewable lessons.
+     */
+    interface LessonPreviewPayloadProjection {
+        Long getId();
+        String getContent();
+        String getVideoUrl();
+    }
+
+    @Query("SELECT l.id AS id, l.section.id AS sectionId, l.title AS title, l.slug AS slug, " +
+           "l.isPreview AS isPreview, l.sortOrder AS sortOrder, l.durationMinutes AS durationMinutes " +
+           "FROM Lesson l " +
+           "WHERE l.course.id = :courseId " +
+           "AND l.status = :lessonStatus " +
+           "AND l.section.status = :sectionStatus " +
+           "ORDER BY l.section.sortOrder ASC, l.section.id ASC, l.sortOrder ASC, l.id ASC")
+    List<LessonPublicMetadataProjection> findPublishedPublicLessonMetadataByCourseId(
+            @org.springframework.data.repository.query.Param("courseId") Long courseId,
+            @org.springframework.data.repository.query.Param("lessonStatus") com.japaneselearning.module_course.enums.CourseStatus lessonStatus,
+            @org.springframework.data.repository.query.Param("sectionStatus") com.japaneselearning.module_course.enums.CourseStatus sectionStatus);
+
+    @Query(
+            value = "SELECT l.id AS id, l.section.id AS sectionId, l.title AS title, l.slug AS slug, " +
+                    "l.isPreview AS isPreview, l.sortOrder AS sortOrder, l.durationMinutes AS durationMinutes " +
+                    "FROM Lesson l " +
+                    "WHERE l.course.id = :courseId " +
+                    "AND l.status = :lessonStatus " +
+                    "AND l.section.status = :sectionStatus " +
+                    "ORDER BY l.section.sortOrder ASC, l.section.id ASC, l.sortOrder ASC, l.id ASC",
+            countQuery = "SELECT COUNT(l.id) FROM Lesson l " +
+                         "WHERE l.course.id = :courseId " +
+                         "AND l.status = :lessonStatus " +
+                         "AND l.section.status = :sectionStatus"
+    )
+    org.springframework.data.domain.Page<LessonPublicMetadataProjection> findPublishedPublicLessonMetadataPageByCourseId(
+            @org.springframework.data.repository.query.Param("courseId") Long courseId,
+            @org.springframework.data.repository.query.Param("lessonStatus") com.japaneselearning.module_course.enums.CourseStatus lessonStatus,
+            @org.springframework.data.repository.query.Param("sectionStatus") com.japaneselearning.module_course.enums.CourseStatus sectionStatus,
+            org.springframework.data.domain.Pageable pageable);
+
+    @Query("SELECT l.id AS id, l.content AS content, l.videoUrl AS videoUrl " +
+           "FROM Lesson l " +
+           "WHERE l.course.id = :courseId " +
+           "AND l.status = :lessonStatus " +
+           "AND l.section.status = :sectionStatus " +
+           "AND l.isPreview = true")
+    List<LessonPreviewPayloadProjection> findPublishedPreviewPayloadsByCourseId(
+            @org.springframework.data.repository.query.Param("courseId") Long courseId,
+            @org.springframework.data.repository.query.Param("lessonStatus") com.japaneselearning.module_course.enums.CourseStatus lessonStatus,
+            @org.springframework.data.repository.query.Param("sectionStatus") com.japaneselearning.module_course.enums.CourseStatus sectionStatus);
+
+    @Query("SELECT l.id AS id, l.content AS content, l.videoUrl AS videoUrl " +
+           "FROM Lesson l " +
+           "WHERE l.id IN :lessonIds " +
+           "AND l.status = :lessonStatus " +
+           "AND l.section.status = :sectionStatus " +
+           "AND l.isPreview = true")
+    List<LessonPreviewPayloadProjection> findPublishedPreviewPayloadsByLessonIds(
+            @org.springframework.data.repository.query.Param("lessonIds") java.util.Collection<Long> lessonIds,
+            @org.springframework.data.repository.query.Param("lessonStatus") com.japaneselearning.module_course.enums.CourseStatus lessonStatus,
+            @org.springframework.data.repository.query.Param("sectionStatus") com.japaneselearning.module_course.enums.CourseStatus sectionStatus);
+
     @EntityGraph(attributePaths = {"section.course.teacher"})
     Optional<Lesson> findById(Long id);
 

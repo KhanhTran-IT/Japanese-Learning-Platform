@@ -39,4 +39,23 @@ public interface CourseSectionRepository extends JpaRepository<CourseSection, Lo
     List<SectionCurriculumProjection> findPublishedCurriculumSectionsByCourseId(
             @Param("courseId") Long courseId,
             @Param("status") com.japaneselearning.module_course.enums.CourseStatus status);
+
+    /**
+     * Lightweight projection for public course detail section metadata.
+     */
+    interface SectionPublicProjection {
+        Long getId();
+        String getTitle();
+        String getDescription();
+        Integer getSortOrder();
+    }
+
+    @Query("SELECT s.id AS id, s.title AS title, s.description AS description, s.sortOrder AS sortOrder " +
+           "FROM CourseSection s " +
+           "WHERE s.course.id = :courseId " +
+           "AND s.status = :status " +
+           "ORDER BY s.sortOrder ASC, s.id ASC")
+    List<SectionPublicProjection> findPublishedPublicSectionsByCourseId(
+            @Param("courseId") Long courseId,
+            @Param("status") com.japaneselearning.module_course.enums.CourseStatus status);
 }
