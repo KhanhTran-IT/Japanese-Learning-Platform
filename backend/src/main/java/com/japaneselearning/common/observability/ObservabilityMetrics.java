@@ -446,4 +446,56 @@ public class ObservabilityMetrics {
             default -> "other";
         };
     }
+
+    // ==========================================
+    // REFRESH TOKEN CLEANUP METRICS
+    // ==========================================
+
+    public void recordTokenCleanupBatch(String reason, int deletedCount) {
+        String safeReason = normalizeTokenCleanupReason(reason);
+        Counter.builder("app.auth.token.cleanup.batches")
+                .description("Bounded database batches executed by refresh token retention cleanup")
+                .tag("reason", safeReason)
+                .register(meterRegistry)
+                .increment();
+
+        if (deletedCount > 0) {
+            Counter.builder("app.auth.token.cleanup.deleted")
+                    .description("Expired or revoked refresh tokens deleted by retention cleanup")
+                    .tag("reason", safeReason)
+                    .register(meterRegistry)
+                    .increment(deletedCount);
+        }
+    }
+
+    public void recordTokenCleanupRun(String outcome, long durationMs) {
+        String safeOutcome = normalizeTokenCleanupOutcome(outcome);
+        if (durationMs >= 0) {
+            Timer.builder("app.auth.token.cleanup.duration")
+                    .description("Duration of refresh token retention cleanup runs")
+                    .tag("outcome", safeOutcome)
+                    .register(meterRegistry)
+                    .record(durationMs, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    private static String normalizeTokenCleanupReason(String reason) {
+        if (reason == null || reason.isBlank()) {
+            return "other";
+        }
+        return switch (reason.trim().toLowerCase()) {
+            case "expired", "revoked" -> reason.trim().toLowerCase();
+            default -> "other";
+        };
+    }
+
+    private static String normalizeTokenCleanupOutcome(String outcome) {
+        if (outcome == null || outcome.isBlank()) {
+            return "other";
+        }
+        return switch (outcome.trim().toLowerCase()) {
+            case "success", "partial", "failure" -> outcome.trim().toLowerCase();
+            default -> "other";
+        };
+    }
 }
