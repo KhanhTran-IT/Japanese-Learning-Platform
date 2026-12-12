@@ -3778,3 +3778,23 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 2. Tách `LessonPreviewPayloadProjection` (`id`, `content`, `videoUrl`) và chỉ query khi khóa học/trang có bài `isPreview = true` để SQL không bao giờ đọc `LONGTEXT`/media của bài học trả phí.
 3. Bổ sung endpoint phân trang giới hạn `GET /api/v1/courses/{slug}/curriculum` (`@PageableDefault(size = 50)`, clamp page size trong `[1, 100]`) trong khi giữ nguyên contract `GET /api/v1/courses/{slug}` cho frontend.
 4. Bổ sung [`CourseDetailCurriculumPerformanceAndSecurityIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_course/service/CourseDetailCurriculumPerformanceAndSecurityIT.java) & [`CoursePublicServiceImplTest`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_course/service/CoursePublicServiceImplTest.java) -> 8/8 targeted và 435/435 backend tests PASS.
+
+
+---
+
+### Bug #097: Unbounded OR-Based Refresh Token Retention Cleanup (#520)
+
+- **Ngày phát hiện:** 12/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟠 High (Hiệu năng & Lock Contention DB: `TokenCleanupScheduler` chạy một câu `DELETE FROM RefreshToken r WHERE r.expiredAt < :now OR r.revoked = true` không giới hạn batch trong một transaction duy nhất, gây giữ row lock/undo log lớn trên MariaDB và điều kiện `OR` cản trở index range scan tối ưu)
+- **Thành phần ảnh hưởng:**
+  - [`TokenCleanupScheduler.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_auth/service/TokenCleanupScheduler.java)
+  - [`RefreshTokenRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_auth/repository/RefreshTokenRepository.java)
+  - [`ObservabilityMetrics.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/observability/ObservabilityMetrics.java)
+
+**Cách fix:**
+1. Tách truy vấn `OR` thành 2 covering index scan theo batch giới hạn trên [`RefreshTokenRepository`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_auth/repository/RefreshTokenRepository.java): `findExpiredTokenIds` (dùng `idx_refresh_tokens_expired_at`) và `findRevokedTokenIds` (dùng `idx_refresh_tokens_revoked`), sau đó xóa theo khóa chính qua `deleteBatchByIdsIfEligible` kèm điều kiện bảo vệ `(r.expiredAt < :now OR r.revoked = true)` để không bao giờ xóa active token (`revoked = false/NULL` và `expiredAt >= now`).
+2. Bỏ `@Transactional` bao ngoài toàn bộ job; mỗi batch chạy trong transaction `PROPAGATION_REQUIRES_NEW` riêng biệt với cấu hình giới hạn `batchSize` (mặc định `500`, clamp `[1, 5000]`) và `maxBatches` (mặc định `100`), giúp các batch đã xong commit độc lập và resume an toàn khi bị gián đoạn.
+3. Giữ nguyên multi-instance lock qua `ScheduledJobCoordinator.runWithLock("token-cleanup", ...)` và giữ nguyên public authentication API.
+4. Bổ sung metrics `app.auth.token.cleanup.deleted`, `app.auth.token.cleanup.batches`, và `app.auth.token.cleanup.duration` trong [`ObservabilityMetrics`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/observability/ObservabilityMetrics.java).
+5. Bổ sung [`TokenCleanupSchedulerTest`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_auth/service/TokenCleanupSchedulerTest.java) & [`TokenCleanupSchedulerIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_auth/service/TokenCleanupSchedulerIT.java) -> 9/9 targeted tests PASS.

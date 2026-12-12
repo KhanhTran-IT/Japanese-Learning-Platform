@@ -7394,3 +7394,20 @@ Trả lời:
 Trả lời:
 - Giữ nguyên cấu trúc JSON của `GET /api/v1/courses/{slug}` (`sections`, `lessons`, `isPreview`, `isEnrolled`, `lastLessonId`) bằng cách thay nguồn dữ liệu bên dưới sang projection nhẹ, nên frontend không cần sửa đổi.
 - Đồng thời cung cấp thêm endpoint phân trang `GET /api/v1/courses/{slug}/curriculum` với page size bị clamp trong `[1, 100]` (mặc định `50`) để hỗ trợ tải curriculum theo trang khi cần mở rộng.
+
+
+---
+
+## Bounded Refresh-Token Retention Cleanup (#520)
+
+#### Câu 1: Vì sao nên tách `DELETE ... WHERE expired_at < :now OR revoked = true` thành 2 query select ID theo index rồi mới `DELETE WHERE id IN :ids`?
+
+Trả lời:
+- Điều kiện `OR` trên hai cột khác nhau (`expired_at` và `revoked`) thường buộc MariaDB dùng `index_merge` hoặc quét bảng, và một câu `DELETE` không giới hạn sẽ giữ row lock/undo log rất lâu khi bảng lớn.
+- Tách thành `findExpiredTokenIds` (dùng `idx_refresh_tokens_expired_at`) và `findRevokedTokenIds` (dùng `idx_refresh_tokens_revoked`) với `PageRequest.of(0, batchSize)` giúp mỗi bước là một covering index scan gọn nhẹ, rồi `deleteBatchByIdsIfEligible` xóa theo `PRIMARY KEY` kèm điều kiện bảo vệ `(r.expiredAt < :now OR r.revoked = true)` để đảm bảo không bao giờ xóa nhầm active token.
+
+#### Câu 2: Làm sao cleanup có thể resume an toàn khi bị gián đoạn giữa chừng mà vẫn giữ khóa đa instance?
+
+Trả lời:
+- `ScheduledJobCoordinator.runWithLock("token-cleanup", ...)` giữ lease lock trong `scheduled_job_locks` ở transaction riêng (`REQUIRES_NEW`) và tự động nhả lock ngay khi job kết thúc hoặc ném exception.
+- Bên trong `TokenCleanupScheduler`, mỗi batch xóa chạy trong `TransactionTemplate` với `PROPAGATION_REQUIRES_NEW` nên các batch hoàn thành trước khi gặp lỗi hoặc chạm `maxBatches` đều đã commit hẳn. Lần chạy kế tiếp lấy lock thành công và tiếp tục chọn `PageRequest.of(0, batchSize)` trên các row còn lại.
