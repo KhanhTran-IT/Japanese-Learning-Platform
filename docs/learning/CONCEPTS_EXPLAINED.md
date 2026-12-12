@@ -12393,3 +12393,20 @@ Khi một khóa học có hàng trăm bài học (`Lesson`) chứa `LONGTEXT con
    - Vừa giữ nguyên contract `GET /api/v1/courses/{slug}` (bài preview vẫn có `content`/`videoUrl`), vừa đảm bảo nội dung bài trả phí không bao giờ rời khỏi DB.
 3. **Bounded Curriculum Endpoint (`GET /api/v1/courses/{slug}/curriculum`)**:
    - Dùng `Pageable` với `countQuery` tách riêng và clamp page size trong `[1, 100]` (mặc định `50`) để client/API caller không thể yêu cầu `size=10000` gây OOM hoặc response quá lớn.
+
+
+---
+
+## 267. Bounded Indexed Batch Deletion & `REQUIRES_NEW` Resumable Cleanup 🟢
+
+### Khái niệm là gì?
+
+Khi dọn dẹp bảng có thể phình to theo thời gian như `refresh_tokens`, một câu `DELETE ... WHERE expired_at < :now OR revoked = true` không giới hạn sẽ khóa hàng loạt row, phình undo log và gây contention với luồng login/refresh đang chạy song song. Để xử lý an toàn ở production:
+1. **Tách `OR` thành các Indexed Covering Scan**:
+   - Trên MariaDB/InnoDB, mỗi secondary index đều tự động gắn `PRIMARY KEY (id)` ở cuối leaf node.
+   - `SELECT r.id FROM RefreshToken r WHERE r.expiredAt < :now ORDER BY r.expiredAt ASC, r.id ASC` (với `PageRequest.of(0, batchSize)`) tận dụng trực tiếp `idx_refresh_tokens_expired_at` mà không cần filesort hay đọc full row.
+   - `SELECT r.id FROM RefreshToken r WHERE r.revoked = true ORDER BY r.id ASC` tận dụng trực tiếp `idx_refresh_tokens_revoked`.
+   - Sau đó `DELETE FROM RefreshToken r WHERE r.id IN :ids AND (r.expiredAt < :now OR r.revoked = true)` xóa theo `PRIMARY KEY` (O(batchSize)) và có defense-in-depth predicate bảo vệ tuyệt đối active token (`revoked = false/NULL` và `expiredAt >= now`).
+2. **Cô lập từng batch bằng `PROPAGATION_REQUIRES_NEW` & Bounded Budget**:
+   - Không bọc cả vòng lặp trong một `@Transactional` lớn; mỗi batch commit riêng trong `REQUIRES_NEW` để giải phóng row lock ngay lập tức.
+   - Giới hạn số batch mỗi lần chạy (`maxBatches`) giúp job không chạy quá lâu; nếu chạm trần `maxBatches` (outcome `partial`) hoặc gặp lỗi DB giữa chừng (outcome `failure`), các batch trước đó vẫn được giữ nguyên và lần chạy sau tự động resume từ các row còn lại.

@@ -8884,3 +8884,38 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Bounded endpoint `GET /api/v1/courses/{slug}/curriculum` (`[1, 100]`, default `50`)
 - [x] Giữ nguyên contract `GET /api/v1/courses/{slug}` nên không cần sửa frontend (`CourseDetailPage.vue`)
 - [x] Regression & performance IT kiểm chứng số lượng SQL query và bảo mật nội dung bài học
+
+
+---
+
+### 12/12/2026 - Refactor Refresh-Token Retention Cleanup theo Bounded Indexed Batches (#520)
+
+### 1. Mục tiêu
+
+- Chuyển luồng dọn dẹp `refresh_tokens` từ một câu `DELETE` không giới hạn sang cơ chế batch giới hạn, tận dụng các index hiện có (`idx_refresh_tokens_expired_at`, `idx_refresh_tokens_revoked`).
+- Đảm bảo từng batch commit độc lập để có thể resume an toàn khi bị gián đoạn, tuyệt đối không xóa active tokens, giữ nguyên multi-instance job locking và public authentication API.
+- Bổ sung metrics về thời gian chạy và số lượng row/batch đã xóa, cùng integration tests với tập dữ liệu lớn và kịch bản gián đoạn.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`RefreshTokenRepository`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_auth/repository/RefreshTokenRepository.java): thêm `findExpiredTokenIds`, `findRevokedTokenIds`, và `deleteBatchByIdsIfEligible` (kèm defense-in-depth predicate bảo vệ active token); đánh dấu `@Deprecated` cho `deleteExpiredOrRevoked`.
+- [`TokenCleanupScheduler`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_auth/service/TokenCleanupScheduler.java): bỏ `@Transactional` bao ngoài, chạy từng batch trong `PROPAGATION_REQUIRES_NEW` với `app.jwt.token-cleanup-batch-size` (default `500`, max `5000`) và `app.jwt.token-cleanup-max-batches` (default `100`), giữ nguyên `ScheduledJobCoordinator.runWithLock("token-cleanup", ...)`.
+- [`ObservabilityMetrics`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/observability/ObservabilityMetrics.java): thêm `app.auth.token.cleanup.deleted`, `app.auth.token.cleanup.batches` (tag `reason`: `expired` | `revoked`) và `app.auth.token.cleanup.duration` (tag `outcome`: `success` | `partial` | `failure`).
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- **Targeted Tests** (`TokenCleanupSchedulerTest`, `TokenCleanupSchedulerIT`): **9/9 passed** (5 unit tests + 4 integration tests: dataset 2,550 tokens gồm expired/revoked/active, gián đoạn bởi `maxBatches` và resume, gián đoạn bởi lỗi DB giữa chừng với `REQUIRES_NEW` commit isolation, và multi-instance lock skipping).
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Tận dụng index `idx_refresh_tokens_expired_at` và `idx_refresh_tokens_revoked` (không cần thêm migration)
+- [x] Bảo vệ tuyệt đối active tokens (`revoked = false/NULL` và `expiredAt >= now`)
+- [x] Cô lập transaction từng batch bằng `PROPAGATION_REQUIRES_NEW` và resume an toàn khi gián đoạn
+- [x] Giữ nguyên multi-instance locking (`ScheduledJobCoordinator`) và public authentication API
+- [x] Expose metrics `app.auth.token.cleanup.deleted`, `app.auth.token.cleanup.batches`, `app.auth.token.cleanup.duration`
