@@ -8919,3 +8919,36 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Cô lập transaction từng batch bằng `PROPAGATION_REQUIRES_NEW` và resume an toàn khi gián đoạn
 - [x] Giữ nguyên multi-instance locking (`ScheduledJobCoordinator`) và public authentication API
 - [x] Expose metrics `app.auth.token.cleanup.deleted`, `app.auth.token.cleanup.batches`, `app.auth.token.cleanup.duration`
+
+
+---
+
+### 13/12/2026 - Gia cố Quiz Submission với Pessimistic Row Locking & Idempotent Retries (#523)
+
+### 1. Mục tiêu
+
+- Bảo vệ luồng `submitAttempt` trước concurrent requests và network retries để chỉ có đúng 1 request được tạo `QuizAttemptAnswer` và finalize `QuizAttempt`.
+- Định nghĩa hành vi idempotent an toàn khi nộp lại attempt đã `SUBMITTED`, đồng thời giữ nguyên kiểm tra ownership, quiz matching, enrollment, expiration (`EXPIRED`), scoring và XP idempotency.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`QuizAttemptRepository`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_quiz/repository/QuizAttemptRepository.java): thêm `findByIdForUpdate` (`@Lock(LockModeType.PESSIMISTIC_WRITE)`).
+- [`QuizLearningServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_quiz/service/QuizLearningServiceImpl.java): chuyển `submitAttempt` sang `findByIdForUpdate`; trả về `buildResultRes(attempt, quiz)` idempotent khi `status == SUBMITTED`; ném `QUIZ_ATTEMPT_EXPIRED` khi `status == EXPIRED`.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- **Targeted Tests** (`QuizLearningServiceImplTest`, `QuizSubmissionConcurrencyIT`, `QuizConcurrencyIT`, `QuizTimeLimitIT`, `QuizLearningWorkflowIT`, `TimezoneClockDeterministicBoundaryTest`): **52/52 passed** (`0 failures, 0 errors, 0 skipped`).
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Khóa row `QuizAttempt` bằng `PESSIMISTIC_WRITE` trước khi kiểm tra và đổi trạng thái
+- [x] Chỉ 1 request tạo `QuizAttemptAnswer`, ghi metric và cộng XP
+- [x] Retry trên attempt `SUBMITTED` trả về kết quả gốc idempotent
+- [x] Giữ nguyên kiểm tra ownership, quiz matching, enrollment và từ chối `EXPIRED`
+- [x] Integration tests đa luồng (8 threads) và retry scenarios pass 100%

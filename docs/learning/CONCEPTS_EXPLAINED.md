@@ -12410,3 +12410,18 @@ Khi dọn dẹp bảng có thể phình to theo thời gian như `refresh_tokens
 2. **Cô lập từng batch bằng `PROPAGATION_REQUIRES_NEW` & Bounded Budget**:
    - Không bọc cả vòng lặp trong một `@Transactional` lớn; mỗi batch commit riêng trong `REQUIRES_NEW` để giải phóng row lock ngay lập tức.
    - Giới hạn số batch mỗi lần chạy (`maxBatches`) giúp job không chạy quá lâu; nếu chạm trần `maxBatches` (outcome `partial`) hoặc gặp lỗi DB giữa chừng (outcome `failure`), các batch trước đó vẫn được giữ nguyên và lần chạy sau tự động resume từ các row còn lại.
+
+
+---
+
+## 268. Pessimistic Row Locking & Idempotent Quiz Submission Retries 🟢
+
+### Khái niệm là gì?
+
+Khi học viên bấm nộp bài quiz, mạng chập chờn hoặc double-click có thể gửi 2+ request `POST /api/v1/quizzes/{quizId}/submit` cho cùng một `attemptId` gần như đồng thời hoặc nối tiếp nhau:
+1. **Serialize trên row `quiz_attempts` bằng `PESSIMISTIC_WRITE` (`SELECT ... FOR UPDATE`)**:
+   - Trong MariaDB/InnoDB (`REPEATABLE READ`), `SELECT ... FOR UPDATE` là **locking current read** — luôn đọc dữ liệu đã commit mới nhất và khóa row cho tới khi transaction kết thúc.
+   - Request đầu tiên giữ khóa, chấm điểm, tạo `QuizAttemptAnswer`, cập nhật `status = SUBMITTED` và commit. Request thứ hai chờ khóa nhả ra rồi đọc được ngay `status == SUBMITTED`.
+2. **Idempotent Retry Response**:
+   - Thay vì trả lỗi 400 khi `status == SUBMITTED` (gây trải nghiệm xấu nếu client retry vì timeout sau khi server đã lưu xong), server trả về `QuizResultRes` đã lưu từ DB (`buildResultRes(attempt, quiz)`), không ghi thêm `QuizAttemptAnswer`, không cộng XP hay ghi metric lần hai.
+   - Các kiểm tra bảo mật (ownership, quiz matching, enrollment) vẫn chạy trước để đảm bảo người khác không thể lợi dụng retry để đọc kết quả.
