@@ -225,7 +225,7 @@ public class QuizLearningServiceImpl implements QuizLearningService {
         validateQuizPublication(quiz);
         User user = getCurrentUser();
 
-        QuizAttempt attempt = attemptRepository.findById(req.getAttemptId())
+        QuizAttempt attempt = attemptRepository.findByIdForUpdate(req.getAttemptId())
                 .orElseThrow(() -> new AppException(ErrorCode.QUIZ_ATTEMPT_NOT_FOUND));
 
         // Ownership check
@@ -249,7 +249,13 @@ public class QuizLearningServiceImpl implements QuizLearningService {
             }
         }
 
-        // Already submitted check
+        // Idempotent retry / status check after ownership, quiz match, and enrollment checks
+        if (attempt.getStatus() == QuizAttemptStatus.SUBMITTED) {
+            return buildResultRes(attempt, quiz);
+        }
+        if (attempt.getStatus() == QuizAttemptStatus.EXPIRED) {
+            throw new AppException(ErrorCode.QUIZ_ATTEMPT_EXPIRED);
+        }
         if (attempt.getStatus() != QuizAttemptStatus.IN_PROGRESS) {
             throw new AppException(ErrorCode.QUIZ_ATTEMPT_ALREADY_SUBMITTED);
         }

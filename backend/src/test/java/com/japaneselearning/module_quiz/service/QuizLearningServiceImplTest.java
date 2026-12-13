@@ -163,7 +163,7 @@ class QuizLearningServiceImplTest {
         Answer a1 = Answer.builder().id(101L).question(q1).content("A").isCorrect(true).build();
         Answer a2 = Answer.builder().id(102L).question(q1).content("B").isCorrect(false).build();
 
-        when(attemptRepository.findById(500L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(attempt));
         when(questionRepository.findByQuizIdOrderBySortOrderAsc(100L)).thenReturn(List.of(q1));
         when(answerRepository.findByQuestionIdInOrderBySortOrderAsc(List.of(11L))).thenReturn(List.of(a1, a2));
 
@@ -196,7 +196,7 @@ class QuizLearningServiceImplTest {
         Answer c2 = Answer.builder().id(202L).question(qMc).content("Correct 2").isCorrect(true).build();
         Answer w1 = Answer.builder().id(203L).question(qMc).content("Wrong 1").isCorrect(false).build();
 
-        when(attemptRepository.findById(500L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(attempt));
         when(questionRepository.findByQuizIdOrderBySortOrderAsc(100L)).thenReturn(List.of(qMc));
         when(answerRepository.findByQuestionIdInOrderBySortOrderAsc(List.of(12L))).thenReturn(List.of(c1, c2, w1));
 
@@ -224,7 +224,7 @@ class QuizLearningServiceImplTest {
         Answer c2 = Answer.builder().id(202L).question(qMc).content("Correct 2").isCorrect(true).build();
         Answer w1 = Answer.builder().id(203L).question(qMc).content("Wrong 1").isCorrect(false).build();
 
-        when(attemptRepository.findById(500L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(attempt));
         when(questionRepository.findByQuizIdOrderBySortOrderAsc(100L)).thenReturn(List.of(qMc));
         when(answerRepository.findByQuestionIdInOrderBySortOrderAsc(List.of(12L))).thenReturn(List.of(c1, c2, w1));
 
@@ -258,7 +258,7 @@ class QuizLearningServiceImplTest {
         Answer c2 = Answer.builder().id(202L).question(qMc).content("Correct 2").isCorrect(true).build();
         Answer w1 = Answer.builder().id(203L).question(qMc).content("Wrong 1").isCorrect(false).build();
 
-        when(attemptRepository.findById(500L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(attempt));
         when(questionRepository.findByQuizIdOrderBySortOrderAsc(100L)).thenReturn(List.of(qMc));
         when(answerRepository.findByQuestionIdInOrderBySortOrderAsc(List.of(12L))).thenReturn(List.of(c1, c2, w1));
 
@@ -283,7 +283,7 @@ class QuizLearningServiceImplTest {
         Answer c1 = Answer.builder().id(201L).question(qMc).content("Correct 1").isCorrect(true).build();
         Answer c2 = Answer.builder().id(202L).question(qMc).content("Correct 2").isCorrect(true).build();
 
-        when(attemptRepository.findById(500L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(attempt));
         when(questionRepository.findByQuizIdOrderBySortOrderAsc(100L)).thenReturn(List.of(qMc));
         when(answerRepository.findByQuestionIdInOrderBySortOrderAsc(List.of(12L))).thenReturn(List.of(c1, c2));
 
@@ -306,7 +306,7 @@ class QuizLearningServiceImplTest {
         Question qFb = Question.builder().id(13L).quiz(quiz).questionType(QuestionType.FILL_BLANK).points(BigDecimal.valueOf(1.5)).build();
         Answer correctAns = Answer.builder().id(301L).question(qFb).content("Tokyo Tower").isCorrect(true).build();
 
-        when(attemptRepository.findById(500L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(attempt));
         when(questionRepository.findByQuizIdOrderBySortOrderAsc(100L)).thenReturn(List.of(qFb));
         when(answerRepository.findByQuestionIdInOrderBySortOrderAsc(List.of(13L))).thenReturn(List.of(correctAns));
 
@@ -336,7 +336,7 @@ class QuizLearningServiceImplTest {
         Answer a1 = Answer.builder().id(101L).question(q1).content("A").isCorrect(true).build();
         Answer a2 = Answer.builder().id(102L).question(q2).content("B").isCorrect(true).build();
 
-        when(attemptRepository.findById(500L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(attempt));
         when(questionRepository.findByQuizIdOrderBySortOrderAsc(100L)).thenReturn(List.of(q1, q2));
         when(answerRepository.findByQuestionIdInOrderBySortOrderAsc(List.of(11L, 12L))).thenReturn(List.of(a1, a2));
 
@@ -366,7 +366,7 @@ class QuizLearningServiceImplTest {
     void submitAttempt_DuplicateQuestionId_ThrowsInvalidRequest() {
         Question q1 = Question.builder().id(11L).quiz(quiz).questionType(QuestionType.SINGLE_CHOICE).build();
 
-        when(attemptRepository.findById(500L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(attempt));
         when(questionRepository.findByQuizIdOrderBySortOrderAsc(100L)).thenReturn(List.of(q1));
 
         QuizSubmitReq req = new QuizSubmitReq();
@@ -393,7 +393,7 @@ class QuizLearningServiceImplTest {
     void submitAttempt_ForeignQuestionId_ThrowsInvalidRequest() {
         Question q1 = Question.builder().id(11L).quiz(quiz).questionType(QuestionType.SINGLE_CHOICE).build();
 
-        when(attemptRepository.findById(500L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(attempt));
         when(questionRepository.findByQuizIdOrderBySortOrderAsc(100L)).thenReturn(List.of(q1));
 
         QuizSubmitReq req = new QuizSubmitReq();
@@ -414,7 +414,7 @@ class QuizLearningServiceImplTest {
     void submitAttempt_NullQuestionId_ThrowsInvalidRequest() {
         Question q1 = Question.builder().id(11L).quiz(quiz).questionType(QuestionType.SINGLE_CHOICE).build();
 
-        when(attemptRepository.findById(500L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(attempt));
         when(questionRepository.findByQuizIdOrderBySortOrderAsc(100L)).thenReturn(List.of(q1));
 
         QuizSubmitReq req = new QuizSubmitReq();
@@ -432,7 +432,7 @@ class QuizLearningServiceImplTest {
     @Test
     @DisplayName("Malformed submission: empty answers list throws INVALID_REQUEST")
     void submitAttempt_EmptyAnswers_ThrowsInvalidRequest() {
-        when(attemptRepository.findById(500L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(attempt));
 
         QuizSubmitReq req = new QuizSubmitReq();
         req.setAttemptId(500L);
@@ -450,7 +450,7 @@ class QuizLearningServiceImplTest {
         User otherUser = User.builder().id(999L).email("other@test.com").build();
         attempt.setUser(otherUser);
 
-        when(attemptRepository.findById(500L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(attempt));
 
         QuizSubmitReq req = new QuizSubmitReq();
         req.setAttemptId(500L);
@@ -467,7 +467,7 @@ class QuizLearningServiceImplTest {
         Quiz differentQuiz = Quiz.builder().id(999L).status(QuizStatus.PUBLISHED).build();
         attempt.setQuiz(differentQuiz);
 
-        when(attemptRepository.findById(500L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(attempt));
 
         QuizSubmitReq req = new QuizSubmitReq();
         req.setAttemptId(500L);
@@ -479,11 +479,77 @@ class QuizLearningServiceImplTest {
     }
 
     @Test
-    @DisplayName("Already submitted: attempt not in progress throws QUIZ_ATTEMPT_ALREADY_SUBMITTED")
-    void submitAttempt_AlreadySubmitted_ThrowsException() {
+    @DisplayName("Idempotent retry: already SUBMITTED attempt returns persisted result without duplicating answers, metrics, or XP")
+    void submitAttempt_AlreadySubmitted_ReturnsIdempotentResult() {
         attempt.setStatus(QuizAttemptStatus.SUBMITTED);
+        attempt.setScore(new BigDecimal("10.00"));
+        attempt.setTotalQuestions(1);
+        attempt.setCorrectCount(1);
+        attempt.setWrongCount(0);
+        attempt.setPassed(true);
+        attempt.setSubmittedAt(LocalDateTime.now(clock).minusMinutes(1));
 
-        when(attemptRepository.findById(500L)).thenReturn(Optional.of(attempt));
+        Question q1 = Question.builder()
+                .id(11L)
+                .quiz(quiz)
+                .content("Q1")
+                .questionType(QuestionType.SINGLE_CHOICE)
+                .points(new BigDecimal("10.00"))
+                .build();
+        Answer correctAns = Answer.builder().id(111L).question(q1).content("A").isCorrect(true).build();
+        Answer wrongAns = Answer.builder().id(112L).question(q1).content("B").isCorrect(false).build();
+
+        QuizAttemptAnswer persistedAnswer = QuizAttemptAnswer.builder()
+                .attempt(attempt)
+                .question(q1)
+                .answer(correctAns)
+                .isCorrect(true)
+                .pointsEarned(new BigDecimal("10.00"))
+                .build();
+
+        when(attemptRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(attempt));
+        when(attemptAnswerRepository.findByAttemptId(500L)).thenReturn(List.of(persistedAnswer));
+        when(answerRepository.findByQuestionIdInOrderBySortOrderAsc(List.of(11L)))
+                .thenReturn(List.of(correctAns, wrongAns));
+
+        QuizSubmitReq req = new QuizSubmitReq();
+        req.setAttemptId(500L);
+        req.setAnswers(List.of(QuizSubmitAnswerReq.builder().questionId(11L).answerId(112L).build()));
+
+        QuizResultRes res = quizLearningService.submitAttempt(100L, req);
+
+        assertThat(res.getAttemptId()).isEqualTo(500L);
+        assertThat(res.getStatus()).isEqualTo("SUBMITTED");
+        assertThat(res.getScore()).isEqualByComparingTo("10.00");
+        assertThat(res.getPassed()).isTrue();
+        assertThat(res.getAnswers()).hasSize(1);
+        verify(attemptAnswerRepository, never()).save(any());
+        verify(attemptRepository, never()).save(any());
+        verify(scoringService, never()).addXp(any(), any(), any(), any(), any());
+        verify(observabilityMetrics, never()).recordQuizSubmission(anyBoolean());
+    }
+
+    @Test
+    @DisplayName("Already expired: attempt with EXPIRED status throws QUIZ_ATTEMPT_EXPIRED")
+    void submitAttempt_StatusExpired_ThrowsQuizAttemptExpired() {
+        attempt.setStatus(QuizAttemptStatus.EXPIRED);
+        when(attemptRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(attempt));
+
+        QuizSubmitReq req = new QuizSubmitReq();
+        req.setAttemptId(500L);
+        req.setAnswers(List.of(QuizSubmitAnswerReq.builder().questionId(11L).build()));
+
+        assertThatThrownBy(() -> quizLearningService.submitAttempt(100L, req))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.QUIZ_ATTEMPT_EXPIRED);
+        verify(attemptAnswerRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Cancelled attempt: attempt with CANCELLED status throws QUIZ_ATTEMPT_ALREADY_SUBMITTED")
+    void submitAttempt_StatusCancelled_ThrowsAlreadySubmitted() {
+        attempt.setStatus(QuizAttemptStatus.CANCELLED);
+        when(attemptRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(attempt));
 
         QuizSubmitReq req = new QuizSubmitReq();
         req.setAttemptId(500L);
@@ -492,6 +558,7 @@ class QuizLearningServiceImplTest {
         assertThatThrownBy(() -> quizLearningService.submitAttempt(100L, req))
                 .isInstanceOf(AppException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.QUIZ_ATTEMPT_ALREADY_SUBMITTED);
+        verify(attemptAnswerRepository, never()).save(any());
     }
 
     @Test
@@ -500,7 +567,7 @@ class QuizLearningServiceImplTest {
         // Started 20 minutes ago, limit is 15 minutes + 30s grace period
         attempt.setStartedAt(LocalDateTime.now(clock).minusMinutes(20));
 
-        when(attemptRepository.findById(500L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(attempt));
 
         QuizSubmitReq req = new QuizSubmitReq();
         req.setAttemptId(500L);
@@ -637,7 +704,7 @@ class QuizLearningServiceImplTest {
     @DisplayName("submitAttempt: Past expiresAt + 30s grace period marks attempt EXPIRED and throws QUIZ_ATTEMPT_EXPIRED")
     void submitAttempt_WithExpiresAt_Expired_ThrowsQuizAttemptExpired() {
         attempt.setExpiresAt(LocalDateTime.now(clock).minusSeconds(35));
-        when(attemptRepository.findById(500L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(attempt));
 
         QuizSubmitReq req = new QuizSubmitReq();
         req.setAttemptId(500L);
@@ -658,7 +725,7 @@ class QuizLearningServiceImplTest {
         Answer a1 = Answer.builder().id(101L).question(q1).content("A").isCorrect(true).build();
 
         attempt.setExpiresAt(LocalDateTime.now(clock).minusSeconds(10)); // within 30s grace
-        when(attemptRepository.findById(500L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(attempt));
         when(questionRepository.findByQuizIdOrderBySortOrderAsc(100L)).thenReturn(List.of(q1));
         when(answerRepository.findByQuestionIdInOrderBySortOrderAsc(List.of(11L))).thenReturn(List.of(a1));
 

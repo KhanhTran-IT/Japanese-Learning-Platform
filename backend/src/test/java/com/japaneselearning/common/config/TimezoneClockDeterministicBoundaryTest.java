@@ -207,7 +207,7 @@ class TimezoneClockDeterministicBoundaryTest {
         setupSecurityContext("student@test.com");
         when(userRepository.findByEmail("student@test.com")).thenReturn(Optional.of(student));
         when(quizRepository.findById(100L)).thenReturn(Optional.of(quiz));
-        when(attemptRepository.findById(50L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(50L)).thenReturn(Optional.of(attempt));
         when(questionRepository.findByQuizIdOrderBySortOrderAsc(100L)).thenReturn(List.of(q1));
         when(answerRepository.findByQuestionIdInOrderBySortOrderAsc(List.of(10L))).thenReturn(List.of(a1));
 
@@ -248,7 +248,7 @@ class TimezoneClockDeterministicBoundaryTest {
         setupSecurityContext("student@test.com");
         when(userRepository.findByEmail("student@test.com")).thenReturn(Optional.of(student));
         when(quizRepository.findById(100L)).thenReturn(Optional.of(quiz));
-        when(attemptRepository.findById(50L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(50L)).thenReturn(Optional.of(attempt));
 
         QuizSubmitReq req = new QuizSubmitReq();
         req.setAttemptId(50L);
