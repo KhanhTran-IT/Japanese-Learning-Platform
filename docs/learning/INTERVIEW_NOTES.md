@@ -7411,3 +7411,21 @@ Trả lời:
 Trả lời:
 - `ScheduledJobCoordinator.runWithLock("token-cleanup", ...)` giữ lease lock trong `scheduled_job_locks` ở transaction riêng (`REQUIRES_NEW`) và tự động nhả lock ngay khi job kết thúc hoặc ném exception.
 - Bên trong `TokenCleanupScheduler`, mỗi batch xóa chạy trong `TransactionTemplate` với `PROPAGATION_REQUIRES_NEW` nên các batch hoàn thành trước khi gặp lỗi hoặc chạm `maxBatches` đều đã commit hẳn. Lần chạy kế tiếp lấy lock thành công và tiếp tục chọn `PageRequest.of(0, batchSize)` trên các row còn lại.
+
+
+---
+
+## Idempotent Quiz Submission & Row Locking (#523)
+
+#### Câu 1: Vì sao `SELECT ... FOR UPDATE` (`findByIdForUpdate`) giải quyết được race condition khi nộp bài quiz đồng thời?
+
+Trả lời:
+- Nếu chỉ dùng `findById` thường, hai transaction chạy song song đều đọc `status == IN_PROGRESS`, cùng vượt qua bước kiểm tra và cùng insert `QuizAttemptAnswer` gây trùng dữ liệu.
+- `findByIdForUpdate` (`@Lock(LockModeType.PESSIMISTIC_WRITE)`) khóa row `quiz_attempts` ở mức database: chỉ 1 transaction được đi tiếp với `IN_PROGRESS`, các transaction còn lại phải chờ và sau khi transaction đầu commit sẽ đọc thấy `status == SUBMITTED` nên đi vào nhánh idempotent.
+
+#### Câu 2: Khi client retry nộp một `QuizAttempt` đã `SUBMITTED`, cần đảm bảo những bất biến nào?
+
+Trả lời:
+- **Ownership & Quiz Matching**: Vẫn phải kiểm tra `attempt.getUser().getId()` khớp user hiện tại và `attempt.getQuiz().getId()` khớp `quizId` trước khi trả kết quả.
+- **Canonical Result & Side-effect Free**: Trả về `QuizResultRes` đã lưu trong DB (bỏ qua payload mới nếu có sai khác), không tạo thêm `QuizAttemptAnswer`, không ghi đè `score`/`submittedAt`, không gọi lại `observabilityMetrics.recordQuizSubmission` hay `scoringService.addXp`.
+- **Expired Rejection**: Nếu `status == EXPIRED`, luôn ném `QUIZ_ATTEMPT_EXPIRED`.

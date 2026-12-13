@@ -3798,3 +3798,22 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 3. Giữ nguyên multi-instance lock qua `ScheduledJobCoordinator.runWithLock("token-cleanup", ...)` và giữ nguyên public authentication API.
 4. Bổ sung metrics `app.auth.token.cleanup.deleted`, `app.auth.token.cleanup.batches`, và `app.auth.token.cleanup.duration` trong [`ObservabilityMetrics`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/observability/ObservabilityMetrics.java).
 5. Bổ sung [`TokenCleanupSchedulerTest`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_auth/service/TokenCleanupSchedulerTest.java) & [`TokenCleanupSchedulerIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_auth/service/TokenCleanupSchedulerIT.java) -> 9/9 targeted tests PASS.
+
+
+---
+
+### Bug #098: Non-Atomic Quiz Submission Race & Non-Idempotent Network Retries (#523)
+
+- **Ngày phát hiện:** 13/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🔴 Critical (Concurrency & Idempotency: `QuizLearningServiceImpl.submitAttempt` dùng `attemptRepository.findById(...)` không có row lock nên 2 request nộp bài đồng thời cùng đọc `status == IN_PROGRESS`, tạo trùng `QuizAttemptAnswer`, ghi đè kết quả và bắn metric 2 lần; ngoài ra network retry sau khi `SUBMITTED` bị ném `QUIZ_ATTEMPT_ALREADY_SUBMITTED` thay vì trả kết quả idempotent)
+- **Thành phần ảnh hưởng:**
+  - [`QuizAttemptRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_quiz/repository/QuizAttemptRepository.java)
+  - [`QuizLearningServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_quiz/service/QuizLearningServiceImpl.java)
+
+**Cách fix:**
+1. Thêm `QuizAttemptRepository.findByIdForUpdate` với `@Lock(LockModeType.PESSIMISTIC_WRITE)` và gọi trong `@Transactional submitAttempt` để serialize mọi request nộp cùng `attemptId` trên row `quiz_attempts`.
+2. Giữ nguyên kiểm tra ownership (`QUIZ_ATTEMPT_FORBIDDEN`), quiz matching (`INVALID_REQUEST`), và enrollment (`FORBIDDEN_ACCESS`) trước khi kiểm tra trạng thái.
+3. Khi `attempt.getStatus() == QuizAttemptStatus.SUBMITTED`: trả về kết quả đã lưu (`buildResultRes(attempt, quiz)`) một cách idempotent, không tạo thêm `QuizAttemptAnswer`, không chấm điểm lại, không ghi metric hay cộng XP lần hai.
+4. Khi `attempt.getStatus() == QuizAttemptStatus.EXPIRED`: ném `QUIZ_ATTEMPT_EXPIRED`; các trạng thái khác không phải `IN_PROGRESS` ném `QUIZ_ATTEMPT_ALREADY_SUBMITTED`.
+5. Bổ sung [`QuizSubmissionConcurrencyIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_quiz/service/QuizSubmissionConcurrencyIT.java) & cập nhật [`QuizLearningServiceImplTest`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_quiz/service/QuizLearningServiceImplTest.java), [`QuizTimeLimitIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_quiz/controller/QuizTimeLimitIT.java) -> 52/52 targeted tests PASS.
