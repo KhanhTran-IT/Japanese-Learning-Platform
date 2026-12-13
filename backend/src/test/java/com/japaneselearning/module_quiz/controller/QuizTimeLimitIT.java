@@ -26,6 +26,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Collections;
 import java.util.Optional;
 import java.util.List;
@@ -91,9 +92,9 @@ public class QuizTimeLimitIT {
                 .user(student)
                 .quiz(quiz)
                 .status(QuizAttemptStatus.IN_PROGRESS)
-                .startedAt(LocalDateTime.now().minusMinutes(5)) // Started 5 mins ago (within limit)
+                .startedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(5)) // Started 5 mins ago (within limit)
                 .build();
-        when(attemptRepository.findById(500L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(attempt));
         Question question1 = Question.builder()
                 .id(1L)
                 .quiz(quiz)
@@ -124,7 +125,7 @@ public class QuizTimeLimitIT {
     @WithMockUser(username = "student@example.com", roles = "STUDENT")
     void submitAttempt_ExceedsTimeLimit_ReturnsExpiredError() throws Exception {
         // Set startedAt to 15 minutes ago (limit is 10) + grace period buffer
-        attempt.setStartedAt(LocalDateTime.now().minusMinutes(12));
+        attempt.setStartedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(12));
 
         QuizSubmitReq req = new QuizSubmitReq();
         req.setAttemptId(500L);

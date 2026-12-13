@@ -214,7 +214,7 @@ public class QuizLearningWorkflowIT {
     @Test
     @WithMockUser(username = "student@example.com", roles = "STUDENT")
     void submitAttempt_ValidAnswers_CalculatesScoreCorrectly() throws Exception {
-        when(quizAttemptRepository.findById(300L)).thenReturn(Optional.of(attempt));
+        when(quizAttemptRepository.findByIdForUpdate(300L)).thenReturn(Optional.of(attempt));
         
         when(questionRepository.findByQuizIdOrderBySortOrderAsc(100L))
                 .thenReturn(List.of(question1, question2));
@@ -250,7 +250,7 @@ public class QuizLearningWorkflowIT {
     @Test
     @WithMockUser(username = "student@example.com", roles = "STUDENT")
     void submitAttempt_MultipleChoice_PartialCredit() throws Exception {
-        when(quizAttemptRepository.findById(300L)).thenReturn(Optional.of(attempt));
+        when(quizAttemptRepository.findByIdForUpdate(300L)).thenReturn(Optional.of(attempt));
 
         Question qMc = Question.builder()
                 .id(52L)
@@ -291,7 +291,7 @@ public class QuizLearningWorkflowIT {
     @Test
     @WithMockUser(username = "student@example.com", roles = "STUDENT")
     void submitAttempt_UnansweredQuestions_ScoresZeroForUnanswered() throws Exception {
-        when(quizAttemptRepository.findById(300L)).thenReturn(Optional.of(attempt));
+        when(quizAttemptRepository.findByIdForUpdate(300L)).thenReturn(Optional.of(attempt));
 
         when(questionRepository.findByQuizIdOrderBySortOrderAsc(100L))
                 .thenReturn(List.of(question1, question2));
@@ -320,7 +320,7 @@ public class QuizLearningWorkflowIT {
     @Test
     @WithMockUser(username = "student@example.com", roles = "STUDENT")
     void submitAttempt_DuplicateQuestionInPayload_Fails() throws Exception {
-        when(quizAttemptRepository.findById(300L)).thenReturn(Optional.of(attempt));
+        when(quizAttemptRepository.findByIdForUpdate(300L)).thenReturn(Optional.of(attempt));
         when(questionRepository.findByQuizIdOrderBySortOrderAsc(100L))
                 .thenReturn(List.of(question1, question2));
 
@@ -348,7 +348,7 @@ public class QuizLearningWorkflowIT {
     @Test
     @WithMockUser(username = "student@example.com", roles = "STUDENT")
     void submitAttempt_ForeignQuestionId_Fails() throws Exception {
-        when(quizAttemptRepository.findById(300L)).thenReturn(Optional.of(attempt));
+        when(quizAttemptRepository.findByIdForUpdate(300L)).thenReturn(Optional.of(attempt));
         when(questionRepository.findByQuizIdOrderBySortOrderAsc(100L))
                 .thenReturn(List.of(question1));
 
