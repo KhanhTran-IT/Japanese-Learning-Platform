@@ -3817,3 +3817,23 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 3. Khi `attempt.getStatus() == QuizAttemptStatus.SUBMITTED`: trả về kết quả đã lưu (`buildResultRes(attempt, quiz)`) một cách idempotent, không tạo thêm `QuizAttemptAnswer`, không chấm điểm lại, không ghi metric hay cộng XP lần hai.
 4. Khi `attempt.getStatus() == QuizAttemptStatus.EXPIRED`: ném `QUIZ_ATTEMPT_EXPIRED`; các trạng thái khác không phải `IN_PROGRESS` ném `QUIZ_ATTEMPT_ALREADY_SUBMITTED`.
 5. Bổ sung [`QuizSubmissionConcurrencyIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_quiz/service/QuizSubmissionConcurrencyIT.java) & cập nhật [`QuizLearningServiceImplTest`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_quiz/service/QuizLearningServiceImplTest.java), [`QuizTimeLimitIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_quiz/controller/QuizTimeLimitIT.java) -> 52/52 targeted tests PASS.
+
+
+---
+
+### Bug #099: Eager Full-Curriculum & Preview Payload Loading on Course Detail (#526)
+
+- **Ngày phát hiện:** 14/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟠 High (Hiệu năng: `GET /api/v1/courses/{slug}` vẫn tải toàn bộ danh sách bài học và preview `LONGTEXT content` / `videoUrl` của cả khóa học lớn ngay lúc mở trang; `GET /api/v1/courses/{slug}/curriculum` cũng fetch sẵn preview payload thay vì chỉ trả metadata)
+- **Thành phần ảnh hưởng:**
+  - [`CoursePublicServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/service/CoursePublicServiceImpl.java)
+  - [`LessonRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/LessonRepository.java)
+  - [`CourseDetailPublicRes.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/dto/publics/CourseDetailPublicRes.java), [`SectionPublicRes.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/dto/publics/SectionPublicRes.java), [`LessonPublicRes.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/dto/publics/LessonPublicRes.java)
+  - [`CourseDetailPage.vue`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/public/CourseDetailPage.vue), [`course.service.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/course.service.js)
+
+**Cách fix:**
+1. Chuyển `getCourseDetailBySlug` chỉ trả metadata khóa học, `firstLessonId`, và section summaries (`lessonCount` qua `countPublishedLessonsBySectionForCourse`, `lessons = []`).
+2. Chuyển `getPublishedCourseCurriculum` chỉ trả metadata bài học (kèm `sectionId`, size clamp `[1, 100]`, default `50`), không bao giờ fetch `LONGTEXT content` hay `videoUrl` cho đến khi người dùng mở bài học.
+3. Cập nhật [`CourseDetailPage.vue`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/public/CourseDetailPage.vue) tải trang đầu của `/curriculum` (`size: 50`), nhóm theo `sectionId`, và hỗ trợ nút **"Tải thêm bài học"** khi còn trang tiếp theo.
+4. Cập nhật & bổ sung tests backend (`CoursePublicServiceImplTest`, `CourseDetailCurriculumPerformanceAndSecurityIT`, `CoursePublicControllerIT` -> **15/15 PASS**) và frontend (`course.service.spec.js`, `CourseDetailPage.spec.js` -> **15/15 PASS**).

@@ -8952,3 +8952,38 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Retry trên attempt `SUBMITTED` trả về kết quả gốc idempotent
 - [x] Giữ nguyên kiểm tra ownership, quiz matching, enrollment và từ chối `EXPIRED`
 - [x] Integration tests đa luồng (8 threads) và retry scenarios pass 100%
+
+
+---
+
+### 14/12/2026 - Tải giáo trình khóa học theo từng trang (Progressive Loading) (#526)
+
+### 1. Mục tiêu
+
+- Chuyển `GET /api/v1/courses/{slug}` chỉ trả metadata khóa học và section summaries (`lessonCount`, `lessons = []`).
+- Tải metadata bài học qua `GET /api/v1/courses/{slug}/curriculum` theo từng trang giới hạn (`size = 50`, clamp `[1, 100]`), không fetch `LONGTEXT content` hay `videoUrl` cho đến khi người dùng mở bài học.
+- Giữ nguyên publication filtering, preview security, enrollment status, thứ tự bài học và điều hướng trên `CourseDetailPage.vue`.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`LessonRepository`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/LessonRepository.java) & [`CoursePublicServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/service/CoursePublicServiceImpl.java): dùng `countPublishedLessonsBySectionForCourse` cho section summaries và `findPublishedPublicLessonMetadataPageByCourseId` cho bounded curriculum pagination (bỏ `findPublishedPreviewPayloadsByCourseId`/`ByLessonIds`).
+- [`CourseDetailPage.vue`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/public/CourseDetailPage.vue) & [`course.service.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/course.service.js): thêm `getCourseCurriculum`, nhóm bài học theo `sectionId`, và hỗ trợ nút **"Tải thêm bài học"**.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- **Backend** (`CoursePublicServiceImplTest`, `CourseDetailCurriculumPerformanceAndSecurityIT`, `CoursePublicControllerIT`): **15/15 passed** (`0 failures, 0 errors, 0 skipped`).
+- **Frontend** (`course.service.spec.js`, `CourseDetailPage.spec.js`): **15/15 passed**.
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] `GET /api/v1/courses/{slug}` chỉ trả metadata + section summaries (`lessonCount`, `lessons = []`)
+- [x] `GET /api/v1/courses/{slug}/curriculum` trả metadata-only (`sectionId`, không `content`/`videoUrl`)
+- [x] `CourseDetailPage.vue` tải trang đầu (`size: 50`) và hỗ trợ "Tải thêm bài học"
+- [x] Giữ nguyên publication filtering, preview security, enrollment status và điều hướng
+- [x] Backend (15/15) và Frontend (15/15) tests pass 100%

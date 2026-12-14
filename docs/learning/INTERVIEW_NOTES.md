@@ -7429,3 +7429,20 @@ Trả lời:
 - **Ownership & Quiz Matching**: Vẫn phải kiểm tra `attempt.getUser().getId()` khớp user hiện tại và `attempt.getQuiz().getId()` khớp `quizId` trước khi trả kết quả.
 - **Canonical Result & Side-effect Free**: Trả về `QuizResultRes` đã lưu trong DB (bỏ qua payload mới nếu có sai khác), không tạo thêm `QuizAttemptAnswer`, không ghi đè `score`/`submittedAt`, không gọi lại `observabilityMetrics.recordQuizSubmission` hay `scoringService.addXp`.
 - **Expired Rejection**: Nếu `status == EXPIRED`, luôn ném `QUIZ_ATTEMPT_EXPIRED`.
+
+
+---
+
+## Progressive Course Curriculum Loading (#526)
+
+#### Câu 1: Vì sao nên bỏ luôn việc fetch `LONGTEXT content` và `videoUrl` của bài preview khỏi `GET /api/v1/courses/{slug}` và `/curriculum`?
+
+Trả lời:
+- Ở trang chi tiết khóa học (`CourseDetailPage.vue`), người dùng chỉ xem danh sách tên chương, tên bài học và nhãn `Học thử` — khi click vào bài học mới điều hướng sang `/student/lessons/{lessonId}` để xem nội dung.
+- Việc bỏ hoàn toàn `LessonPreviewPayloadProjection` khỏi cả 2 API danh sách giúp loại bỏ `LONGTEXT` I/O không cần thiết và đảm bảo nội dung bài học chỉ được tải khi người dùng thực sự mở bài học.
+
+#### Câu 2: Khi `sections[i].lessons` rỗng ở response đầu tiên, làm sao `CourseDetailPage.vue` vẫn giữ nguyên được nút "Tiếp tục học" / điều hướng sau khi enroll?
+
+Trả lời:
+- Backend bổ sung `firstLessonId` (lấy bằng `PageRequest.of(0, 1)` trên metadata đã publish) vào `CourseDetailPublicRes`.
+- Trên frontend, `getFirstLessonId()` ưu tiên `course.firstLessonId`, fallback sang bài học đầu tiên trong `curriculumLessons` đã tải, nên `handleContinueLearning()` và `handleEnroll()` luôn điều hướng chính xác kể cả trước khi tải hết các trang.

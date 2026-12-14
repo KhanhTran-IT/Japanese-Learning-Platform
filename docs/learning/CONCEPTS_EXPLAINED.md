@@ -12425,3 +12425,18 @@ Khi học viên bấm nộp bài quiz, mạng chập chờn hoặc double-click 
 2. **Idempotent Retry Response**:
    - Thay vì trả lỗi 400 khi `status == SUBMITTED` (gây trải nghiệm xấu nếu client retry vì timeout sau khi server đã lưu xong), server trả về `QuizResultRes` đã lưu từ DB (`buildResultRes(attempt, quiz)`), không ghi thêm `QuizAttemptAnswer`, không cộng XP hay ghi metric lần hai.
    - Các kiểm tra bảo mật (ownership, quiz matching, enrollment) vẫn chạy trước để đảm bảo người khác không thể lợi dụng retry để đọc kết quả.
+
+
+---
+
+## 269. Progressive Course Curriculum Loading & Metadata-Only Pagination 🟢
+
+### Khái niệm là gì?
+
+Thay vì nhồi toàn bộ cây chương/bài học vào response đầu tiên của `GET /api/v1/courses/{slug}`, mô hình **Progressive Loading** tách tải dữ liệu thành 2 bước rõ ràng:
+1. **Initial Metadata + Section Summaries (`GET /api/v1/courses/{slug}`)**:
+   - Chỉ trả thông tin tổng quan khóa học (`firstLessonId`, `isEnrolled`, `lastLessonId`) và danh sách chương kèm `lessonCount` (tính bằng `GROUP BY section_id`, `lessons = []`).
+   - Thời gian phản hồi và kích thước payload giữ ở mức `O(số chương)`, không phụ thuộc khóa học có 10 hay 1.000 bài.
+2. **Bounded Metadata-Only Curriculum (`GET /api/v1/courses/{slug}/curriculum?page=0&size=50`)**:
+   - Frontend tải từng trang metadata bài học (kèm `sectionId`) và nhóm vào các chương tương ứng, hiển thị nút **"Tải thêm bài học"** nếu `page + 1 < totalPages`.
+   - `LONGTEXT content` và `videoUrl` (kể cả bài học thử `isPreview = true`) **không bao giờ** được query trong danh sách giáo trình, chỉ được tải khi người dùng click mở bài học cụ thể.
