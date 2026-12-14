@@ -32,6 +32,7 @@ public class CourseDetailPublicRes {
     
     private Boolean isEnrolled;
     private Long lastLessonId;
-    
+    private Long firstLessonId;
+
     private List<SectionPublicRes> sections;
 }

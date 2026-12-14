@@ -205,7 +205,7 @@ class CourseDetailCurriculumPerformanceAndSecurityIT {
 
     @Test
     @Transactional
-    @DisplayName("300-lesson course detail executes in O(1) queries and never exposes protected lesson content or drafts")
+    @DisplayName("300-lesson course detail returns section summaries only in O(1) queries without loading lesson payloads")
     void largeCourseDetail_boundedQueriesAndContentProtection() {
         SecurityContextHolder.clearContext();
 
@@ -216,43 +216,20 @@ class CourseDetailCurriculumPerformanceAndSecurityIT {
         CourseDetailPublicRes res = coursePublicService.getCourseDetailBySlug(largeCourse.getSlug());
 
         long queryCount = stats.getPrepareStatementCount();
-        // course + sections projection + lessons metadata projection + preview payloads projection
+        // course + sections projection + section counts + firstLessonId
         assertThat(queryCount).isLessThanOrEqualTo(5L);
 
         assertThat(res.getIsEnrolled()).isFalse();
+        assertThat(res.getFirstLessonId()).isNotNull();
         assertThat(res.getSections()).hasSize(20);
-
-        List<LessonPublicRes> allReturnedLessons = res.getSections().stream()
-                .flatMap(s -> s.getLessons().stream())
-                .toList();
-        assertThat(allReturnedLessons).hasSize(300);
-
-        // Draft lesson and lesson inside draft section are excluded
-        List<Long> returnedIds = allReturnedLessons.stream().map(LessonPublicRes::getId).toList();
-        assertThat(returnedIds).doesNotContain(draftLesson.getId(), lessonInDraftSection.getId());
-
-        // Only the 2 preview lessons expose content/videoUrl; all 298 non-preview lessons must have null
-        long previewCount = allReturnedLessons.stream()
-                .filter(l -> Boolean.TRUE.equals(l.getIsPreview()))
-                .peek(l -> {
-                    assertThat(l.getContent()).startsWith("PUBLIC_PREVIEW_CONTENT_");
-                    assertThat(l.getVideoUrl()).startsWith("https://cdn.example.com/preview-");
-                })
-                .count();
-        assertThat(previewCount).isEqualTo(2L);
-
-        long protectedCount = allReturnedLessons.stream()
-                .filter(l -> !Boolean.TRUE.equals(l.getIsPreview()))
-                .peek(l -> {
-                    assertThat(l.getContent()).isNull();
-                    assertThat(l.getVideoUrl()).isNull();
-                })
-                .count();
-        assertThat(protectedCount).isEqualTo(298L);
+        assertThat(res.getSections()).allSatisfy(section -> {
+            assertThat(section.getLessonCount()).isEqualTo(15);
+            assertThat(section.getLessons()).isEmpty();
+        });
     }
 
     @Test
-    @DisplayName("GET /api/v1/courses/{slug}/curriculum paginates with bounded size <= 100 and hides protected content")
+    @DisplayName("GET /api/v1/courses/{slug}/curriculum paginates with bounded size <= 100 and never exposes LONGTEXT or preview media")
     void paginatedCurriculumEndpoint_boundsPayloadAndEnforcesSecurity() throws Exception {
         // Request oversized page=0,size=500 -> clamped to 100
         mockMvc.perform(get("/api/v1/courses/" + largeCourse.getSlug() + "/curriculum")
@@ -264,8 +241,10 @@ class CourseDetailCurriculumPerformanceAndSecurityIT {
                 .andExpect(jsonPath("$.result.content", hasSize(100)))
                 .andExpect(jsonPath("$.result.totalElements").value(300))
                 .andExpect(jsonPath("$.result.totalPages").value(3))
+                .andExpect(jsonPath("$.result.content[0].sectionId").isNumber())
                 .andExpect(jsonPath("$.result.content[0].isPreview").value(true))
-                .andExpect(jsonPath("$.result.content[0].content").value("PUBLIC_PREVIEW_CONTENT_1"))
+                .andExpect(jsonPath("$.result.content[0].content").doesNotExist())
+                .andExpect(jsonPath("$.result.content[0].videoUrl").doesNotExist())
                 .andExpect(jsonPath("$.result.content[2].isPreview").value(false))
                 .andExpect(jsonPath("$.result.content[2].content").doesNotExist())
                 .andExpect(jsonPath("$.result.content[2].videoUrl").doesNotExist());
@@ -274,6 +253,32 @@ class CourseDetailCurriculumPerformanceAndSecurityIT {
         mockMvc.perform(get("/api/v1/courses/" + draftCourse.getSlug() + "/curriculum")
                         .contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @Transactional
+    @DisplayName("Empty curriculum course returns empty sections, null firstLessonId, and empty curriculum page")
+    void emptyCurriculumCourse_returnsEmptySectionsAndEmptyCurriculumPage() throws Exception {
+        Course emptyCourse = courseRepository.saveAndFlush(Course.builder()
+                .teacher(largeCourse.getTeacher())
+                .title("Empty Course")
+                .slug("empty-course-" + System.nanoTime())
+                .level(CourseLevel.N5)
+                .courseType(CourseType.FREE)
+                .status(CourseStatus.PUBLISHED)
+                .totalLessons(0)
+                .totalDurationMinutes(0)
+                .build());
+
+        CourseDetailPublicRes res = coursePublicService.getCourseDetailBySlug(emptyCourse.getSlug());
+        assertThat(res.getSections()).isEmpty();
+        assertThat(res.getFirstLessonId()).isNull();
+
+        mockMvc.perform(get("/api/v1/courses/" + emptyCourse.getSlug() + "/curriculum")
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content", hasSize(0)))
+                .andExpect(jsonPath("$.result.totalElements").value(0));
     }
 
     @Test

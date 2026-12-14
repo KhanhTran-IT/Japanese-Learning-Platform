@@ -140,7 +140,7 @@ class CoursePublicServiceImplTest {
     }
 
     @Test
-    @DisplayName("getCourseDetailBySlug uses lightweight projections and exposes content only for preview lessons")
+    @DisplayName("getCourseDetailBySlug returns course metadata and section summaries without fetching lesson payloads")
     void getCourseDetailBySlug_usesLightweightProjectionsAndProtectsNonPreviewContent() {
         when(courseRepository.findBySlugAndStatus("n5-grammar", CourseStatus.PUBLISHED))
                 .thenReturn(java.util.Optional.of(sampleCourse));
@@ -152,58 +152,50 @@ class CoursePublicServiceImplTest {
             @Override public Integer getSortOrder() { return 1; }
         };
 
-        LessonRepository.LessonPublicMetadataProjection previewMeta = lessonMeta(10L, 1L, "Preview", "preview", true, 1, 12);
-        LessonRepository.LessonPublicMetadataProjection lockedMeta = lessonMeta(11L, 1L, "Locked", "locked", false, 2, 20);
-
-        LessonRepository.LessonPreviewPayloadProjection previewPayload = new LessonRepository.LessonPreviewPayloadProjection() {
-            @Override public Long getId() { return 10L; }
-            @Override public String getContent() { return "Preview content"; }
-            @Override public String getVideoUrl() { return "https://cdn.example.com/preview.mp4"; }
-        };
+        LessonRepository.LessonPublicMetadataProjection firstMeta = lessonMeta(10L, 1L, "Preview", "preview", true, 1, 12);
 
         when(courseSectionRepository.findPublishedPublicSectionsByCourseId(100L, CourseStatus.PUBLISHED))
                 .thenReturn(List.of(secProj));
-        when(lessonRepository.findPublishedPublicLessonMetadataByCourseId(100L, CourseStatus.PUBLISHED, CourseStatus.PUBLISHED))
-                .thenReturn(List.of(previewMeta, lockedMeta));
-        when(lessonRepository.findPublishedPreviewPayloadsByCourseId(100L, CourseStatus.PUBLISHED, CourseStatus.PUBLISHED))
-                .thenReturn(List.of(previewPayload));
+        when(lessonRepository.countPublishedLessonsBySectionForCourse(100L, CourseStatus.PUBLISHED, CourseStatus.PUBLISHED))
+                .thenReturn(List.<Object[]>of(new Object[]{1L, 2L}));
+        when(lessonRepository.findPublishedPublicLessonMetadataPageByCourseId(
+                eq(100L), eq(CourseStatus.PUBLISHED), eq(CourseStatus.PUBLISHED), eq(PageRequest.of(0, 1))))
+                .thenReturn(new PageImpl<>(List.of(firstMeta)));
 
         CourseDetailPublicRes res = coursePublicService.getCourseDetailBySlug("n5-grammar");
 
+        assertThat(res.getFirstLessonId()).isEqualTo(10L);
         assertThat(res.getSections()).hasSize(1);
-        assertThat(res.getSections().get(0).getLessons()).hasSize(2);
+        assertThat(res.getSections().get(0).getLessonCount()).isEqualTo(2);
+        assertThat(res.getSections().get(0).getLessons()).isEmpty();
 
-        LessonPublicRes previewRes = res.getSections().get(0).getLessons().get(0);
-        assertThat(previewRes.getContent()).isEqualTo("Preview content");
-        assertThat(previewRes.getVideoUrl()).isEqualTo("https://cdn.example.com/preview.mp4");
-        assertThat(previewRes.getDurationMinutes()).isEqualTo(12);
-
-        LessonPublicRes lockedRes = res.getSections().get(0).getLessons().get(1);
-        assertThat(lockedRes.getContent()).isNull();
-        assertThat(lockedRes.getVideoUrl()).isNull();
-        assertThat(lockedRes.getDurationMinutes()).isEqualTo(20);
-
-        // Legacy heavy entity loaders must never be invoked
+        // Full lesson list and LONGTEXT/media preview payloads must never be fetched on initial course detail
+        verify(lessonRepository, never()).findPublishedPublicLessonMetadataByCourseId(any(), any(), any());
+        verify(lessonRepository, never()).findPublishedPreviewPayloadsByCourseId(any(), any(), any());
         verify(courseSectionRepository, never()).findByCourseIdAndStatusOrderBySortOrderAsc(any(), any());
         verify(lessonRepository, never()).findByCourseIdAndStatusAndSectionStatusOrderBySortOrderAsc(any(), any(), any());
     }
 
     @Test
-    @DisplayName("getPublishedCourseCurriculum clamps page size to 100 and masks non-preview payloads")
+    @DisplayName("getPublishedCourseCurriculum clamps page size to 100 and never fetches LONGTEXT or preview media")
     void getPublishedCourseCurriculum_clampsPageSizeAndProtectsNonPreview() {
         when(courseRepository.findBySlugAndStatus("n5-grammar", CourseStatus.PUBLISHED))
                 .thenReturn(java.util.Optional.of(sampleCourse));
 
+        LessonRepository.LessonPublicMetadataProjection previewMeta = lessonMeta(10L, 1L, "Preview", "preview", true, 1, 12);
         LessonRepository.LessonPublicMetadataProjection lockedMeta = lessonMeta(11L, 1L, "Locked", "locked", false, 2, 20);
         when(lessonRepository.findPublishedPublicLessonMetadataPageByCourseId(
                 eq(100L), eq(CourseStatus.PUBLISHED), eq(CourseStatus.PUBLISHED), any(Pageable.class)))
-                .thenReturn(new PageImpl<>(List.of(lockedMeta)));
+                .thenReturn(new PageImpl<>(List.of(previewMeta, lockedMeta)));
 
         Page<LessonPublicRes> page = coursePublicService.getPublishedCourseCurriculum("n5-grammar", PageRequest.of(0, 500));
 
-        assertThat(page.getContent()).hasSize(1);
+        assertThat(page.getContent()).hasSize(2);
+        assertThat(page.getContent().get(0).getSectionId()).isEqualTo(1L);
         assertThat(page.getContent().get(0).getContent()).isNull();
         assertThat(page.getContent().get(0).getVideoUrl()).isNull();
+        assertThat(page.getContent().get(1).getContent()).isNull();
+        assertThat(page.getContent().get(1).getVideoUrl()).isNull();
 
         ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);
         verify(lessonRepository).findPublishedPublicLessonMetadataPageByCourseId(

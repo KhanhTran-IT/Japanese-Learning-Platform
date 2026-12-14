@@ -110,6 +110,17 @@ public interface LessonRepository extends JpaRepository<Lesson, Long> {
             @org.springframework.data.repository.query.Param("sectionStatus") com.japaneselearning.module_course.enums.CourseStatus sectionStatus,
             org.springframework.data.domain.Pageable pageable);
 
+    @Query("SELECT l.section.id, COUNT(l.id) " +
+           "FROM Lesson l " +
+           "WHERE l.course.id = :courseId " +
+           "AND l.status = :lessonStatus " +
+           "AND l.section.status = :sectionStatus " +
+           "GROUP BY l.section.id")
+    List<Object[]> countPublishedLessonsBySectionForCourse(
+            @org.springframework.data.repository.query.Param("courseId") Long courseId,
+            @org.springframework.data.repository.query.Param("lessonStatus") com.japaneselearning.module_course.enums.CourseStatus lessonStatus,
+            @org.springframework.data.repository.query.Param("sectionStatus") com.japaneselearning.module_course.enums.CourseStatus sectionStatus);
+
     @Query("SELECT l.id AS id, l.content AS content, l.videoUrl AS videoUrl " +
            "FROM Lesson l " +
            "WHERE l.course.id = :courseId " +

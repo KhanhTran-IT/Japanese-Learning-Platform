@@ -16,5 +16,6 @@ public class SectionPublicRes {
     private String title;
     private String description;
     private Integer sortOrder;
+    private Integer lessonCount;
     private List<LessonPublicRes> lessons;
 }

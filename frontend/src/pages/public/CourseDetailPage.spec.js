@@ -10,6 +10,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 vi.mock('@/services/course.service', () => ({
   CourseService: {
     getCourseBySlug: vi.fn(),
+    getCourseCurriculum: vi.fn(),
     enrollFreeCourse: vi.fn()
   }
 }))
@@ -288,5 +289,100 @@ describe('CourseDetailPage.vue', () => {
     await continueBtn.trigger('click')
 
     expect(pushSpy).toHaveBeenCalledWith('/checkout/404')
+  })
+
+  it('loads large course curriculum progressively with pagination and preserves lesson navigation', async () => {
+    const courseData = {
+      id: 10,
+      title: 'Large N2 Course',
+      courseType: 'PAID',
+      slug: 'large-n2-course',
+      firstLessonId: 101,
+      totalLessons: 60,
+      sections: [
+        { id: 1, title: 'Chương 1', sortOrder: 1, lessonCount: 30, lessons: [] },
+        { id: 2, title: 'Chương 2', sortOrder: 2, lessonCount: 30, lessons: [] }
+      ]
+    }
+    CourseService.getCourseBySlug.mockResolvedValue({ data: { code: 1000, result: courseData } })
+    CourseService.getCourseCurriculum
+      .mockResolvedValueOnce({
+        data: {
+          code: 1000,
+          result: {
+            content: [
+              { id: 101, sectionId: 1, title: 'Bài 1 (Học thử)', isPreview: true },
+              { id: 102, sectionId: 1, title: 'Bài 2 (Khóa)', isPreview: false }
+            ],
+            number: 0,
+            totalPages: 2,
+            totalElements: 60
+          }
+        }
+      })
+      .mockResolvedValueOnce({
+        data: {
+          code: 1000,
+          result: {
+            content: [
+              { id: 103, sectionId: 1, title: 'Bài 51', isPreview: false }
+            ],
+            number: 1,
+            totalPages: 2,
+            totalElements: 60
+          }
+        }
+      })
+
+    const pushSpy = vi.spyOn(router, 'push')
+
+    const wrapper = await mountComponent({
+      auth: { accessToken: null, user: null }
+    })
+
+    expect(CourseService.getCourseCurriculum).toHaveBeenCalledWith('test-course', { page: 0, size: 50 })
+    expect(wrapper.text()).toContain('Bài 1 (Học thử)')
+    expect(wrapper.text()).toContain('Bài 2 (Khóa)')
+    expect(wrapper.text()).toContain('30 bài')
+    expect(wrapper.text()).toContain('Đã tải 2 / 60 bài học')
+
+    // Clicking locked lesson as guest does NOT navigate
+    await wrapper.findAll('span').find(s => s.text() === 'Bài 2 (Khóa)').trigger('click')
+    expect(pushSpy).not.toHaveBeenCalled()
+
+    // Clicking preview lesson as guest redirects to login with lesson target
+    await wrapper.findAll('span').find(s => s.text() === 'Bài 1 (Học thử)').trigger('click')
+    expect(pushSpy).toHaveBeenCalledWith({
+      path: '/login',
+      query: { redirect: '/student/lessons/101' }
+    })
+
+    // Load page 1 progressively
+    const loadMoreBtn = wrapper.findAll('button').find(b => b.text().includes('Tải thêm bài học'))
+    expect(loadMoreBtn).toBeTruthy()
+    await loadMoreBtn.trigger('click')
+    await flushPromises()
+
+    expect(CourseService.getCourseCurriculum).toHaveBeenCalledWith('test-course', { page: 1, size: 50 })
+    expect(wrapper.text()).toContain('Bài 51')
+    expect(wrapper.findAll('button').find(b => b.text().includes('Tải thêm bài học'))).toBeUndefined()
+  })
+
+  it('renders empty curriculum state without calling curriculum API when course has no sections', async () => {
+    const courseData = {
+      id: 11,
+      title: 'Empty Course',
+      courseType: 'FREE',
+      slug: 'empty-course',
+      sections: []
+    }
+    CourseService.getCourseBySlug.mockResolvedValue({ data: { code: 1000, result: courseData } })
+
+    const wrapper = await mountComponent({
+      auth: { accessToken: null, user: null }
+    })
+
+    expect(wrapper.text()).toContain('Nội dung khóa học đang được cập nhật.')
+    expect(CourseService.getCourseCurriculum).not.toHaveBeenCalled()
   })
 })
