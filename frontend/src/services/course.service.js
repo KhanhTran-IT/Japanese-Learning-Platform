@@ -17,10 +17,20 @@ export const CourseService = {
 
   /**
    * GET /api/v1/courses/:slug
-   * Lấy chi tiết khóa học theo slug.
+   * Lấy chi tiết khóa học theo slug (metadata + section summaries).
    */
   getCourseBySlug(slug) {
     return api.get(`/v1/courses/${slug}`)
+  },
+
+  /**
+   * GET /api/v1/courses/:slug/curriculum
+   * Lấy danh sách metadata bài học phân trang giới hạn cho khóa học.
+   * @param {string} slug
+   * @param {Object} params - { page, size }
+   */
+  getCourseCurriculum(slug, params = {}) {
+    return api.get(`/v1/courses/${slug}/curriculum`, { params })
   },
 
   /**

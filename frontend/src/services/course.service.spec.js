@@ -34,6 +34,18 @@ describe('CourseService', () => {
     expect(res).toEqual(mockRes)
   })
 
+  it('getCourseCurriculum calls GET /v1/courses/:slug/curriculum with pagination params', async () => {
+    const mockRes = { data: { code: 1000, result: { content: [], totalElements: 0 } } }
+    api.get.mockResolvedValue(mockRes)
+
+    const res = await CourseService.getCourseCurriculum('khoa-hoc-n5', { page: 1, size: 50 })
+
+    expect(api.get).toHaveBeenCalledWith('/v1/courses/khoa-hoc-n5/curriculum', {
+      params: { page: 1, size: 50 }
+    })
+    expect(res).toEqual(mockRes)
+  })
+
   it('enrollFreeCourse calls POST /v1/courses/:id/enroll and returns Axios response', async () => {
     const mockRes = { data: { code: 1000, result: null } }
     api.post.mockResolvedValue(mockRes)

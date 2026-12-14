@@ -192,13 +192,13 @@
                       <span class="text-lg text-stitch-muted-foreground transition-transform duration-200" :class="{ 'rotate-90': openSection === i }">▶</span>
                       <span class="font-semibold text-sm text-stitch-card-foreground">{{ section.title }}</span>
                     </div>
-                    <span class="text-xs text-stitch-muted-foreground">{{ section.lessons?.length || 0 }} bài</span>
+                    <span class="text-xs text-stitch-muted-foreground">{{ sectionLessonCount(section) }} bài</span>
                   </button>
                   
                   <div v-if="openSection === i" class="border-t border-stitch-border bg-stitch-background/50">
-                    <template v-if="section.lessons && section.lessons.length > 0">
+                    <template v-if="sectionLessons(section).length > 0">
                       <div 
-                        v-for="lesson in section.lessons" 
+                        v-for="lesson in sectionLessons(section)" 
                         :key="lesson.id" 
                         class="flex items-center gap-3 px-4 py-3 hover:bg-stitch-muted/50 transition-colors"
                         :class="{ 'cursor-pointer': isEnrolled || lesson.isPreview }"
@@ -216,11 +216,35 @@
                         <span v-if="!(isEnrolled || lesson.isPreview)" class="text-stitch-muted-foreground text-sm" title="Khóa bài học">🔒</span>
                       </div>
                     </template>
+                    <div v-else-if="curriculumLoading" class="px-4 py-3 text-sm text-stitch-muted-foreground italic">
+                      Đang tải danh sách bài học...
+                    </div>
+                    <div v-else-if="sectionLessonCount(section) > 0 && hasMoreCurriculum" class="px-4 py-3 text-sm text-stitch-muted-foreground italic">
+                      Các bài học của chương này nằm ở trang tiếp theo. Bấm "Tải thêm bài học" bên dưới để xem.
+                    </div>
                     <div v-else class="px-4 py-3 text-sm text-stitch-muted-foreground italic">
                       Chưa có bài học trong chương này.
                     </div>
                   </div>
                 </div>
+              </div>
+
+              <div v-if="curriculumError" class="mt-4 flex items-center justify-between bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-sm text-red-600">
+                <span>{{ curriculumError }}</span>
+                <button class="font-semibold underline ml-4" @click="fetchCurriculumPage(curriculumPage, curriculumLessons.length > 0)">Thử lại</button>
+              </div>
+
+              <div v-if="hasMoreCurriculum" class="mt-4 flex flex-col items-center gap-2">
+                <p v-if="curriculumTotalElements > 0" class="text-xs text-stitch-muted-foreground">
+                  Đã tải {{ curriculumLessons.length }} / {{ curriculumTotalElements }} bài học
+                </p>
+                <button
+                  class="px-5 py-2.5 rounded-xl border border-stitch-border bg-white text-sm font-medium text-stitch-foreground hover:bg-stitch-muted/50 transition-colors disabled:opacity-50"
+                  :disabled="curriculumLoadingMore"
+                  @click="loadMoreCurriculum"
+                >
+                  {{ curriculumLoadingMore ? 'Đang tải thêm...' : 'Tải thêm bài học' }}
+                </button>
               </div>
             </div>
             <div v-else class="bg-white rounded-2xl border border-stitch-border p-6 shadow-sm text-center">
@@ -310,6 +334,15 @@ const errorMsg = ref('')
 
 const openSection = ref(0) // Default first section open
 
+const CURRICULUM_PAGE_SIZE = 50
+const curriculumLessons = ref([])
+const curriculumPage = ref(0)
+const curriculumTotalPages = ref(0)
+const curriculumTotalElements = ref(0)
+const curriculumLoading = ref(false)
+const curriculumLoadingMore = ref(false)
+const curriculumError = ref('')
+
 const isEnrolling = ref(false)
 const isOrdering = ref(false)
 const isEnrolled = ref(false)
@@ -322,6 +355,49 @@ const toggleSection = (idx) => {
   openSection.value = openSection.value === idx ? null : idx
 }
 
+const fetchCurriculumPage = async (page = 0, append = false) => {
+  const slug = route.params.slug
+  if (!slug) return
+
+  curriculumError.value = ''
+  if (append) {
+    curriculumLoadingMore.value = true
+  } else {
+    curriculumLoading.value = true
+  }
+
+  try {
+    const res = await CourseService.getCourseCurriculum(slug, {
+      page,
+      size: CURRICULUM_PAGE_SIZE
+    })
+    if (res?.data && res.data.code === 1000 && res.data.result) {
+      const pageData = res.data.result
+      const content = Array.isArray(pageData.content) ? pageData.content : []
+      if (append) {
+        const existingIds = new Set(curriculumLessons.value.map(l => l.id))
+        const nextLessons = content.filter(l => !existingIds.has(l.id))
+        curriculumLessons.value = [...curriculumLessons.value, ...nextLessons]
+      } else {
+        curriculumLessons.value = content
+      }
+      curriculumPage.value = typeof pageData.number === 'number' ? pageData.number : page
+      curriculumTotalPages.value = typeof pageData.totalPages === 'number' ? pageData.totalPages : 0
+      curriculumTotalElements.value = typeof pageData.totalElements === 'number' ? pageData.totalElements : curriculumLessons.value.length
+    }
+  } catch (error) {
+    curriculumError.value = getApiErrorMessage(error, 'Không thể tải danh sách bài học.')
+  } finally {
+    curriculumLoading.value = false
+    curriculumLoadingMore.value = false
+  }
+}
+
+const loadMoreCurriculum = () => {
+  if (curriculumLoadingMore.value || !hasMoreCurriculum.value) return
+  fetchCurriculumPage(curriculumPage.value + 1, true)
+}
+
 const fetchCourseDetail = async () => {
   const slug = route.params.slug
   if (!slug) return
@@ -329,6 +405,11 @@ const fetchCourseDetail = async () => {
   isLoading.value = true
   errorMsg.value = ''
   existingPendingOrder.value = null
+  curriculumLessons.value = []
+  curriculumPage.value = 0
+  curriculumTotalPages.value = 0
+  curriculumTotalElements.value = 0
+  curriculumError.value = ''
   
   try {
     const res = await CourseService.getCourseBySlug(slug)
@@ -336,6 +417,9 @@ const fetchCourseDetail = async () => {
       course.value = res.data.result
       // After loading course, check enrollment
       await checkEnrollmentStatus()
+      if (course.value?.sections?.length > 0 && typeof CourseService.getCourseCurriculum === 'function') {
+        await fetchCurriculumPage(0, false)
+      }
     }
   } catch (error) {
     if (error.response && error.response.status === 404) {
@@ -408,6 +492,8 @@ const checkEnrollmentStatus = async () => {
  * Get the ID of the first lesson in the course curriculum.
  */
 const getFirstLessonId = () => {
+  if (course.value?.firstLessonId) return course.value.firstLessonId
+  if (curriculumLessons.value.length > 0) return curriculumLessons.value[0].id
   if (!course.value?.sections) return null
   for (const section of course.value.sections) {
     if (section.lessons && section.lessons.length > 0) {
@@ -571,6 +657,36 @@ const formattedDescription = computed(() => {
   if (!course.value?.description) return 'Chưa có thông tin mô tả chi tiết.'
   return course.value.description
 })
+
+const lessonsBySection = computed(() => {
+  const grouped = new Map()
+  for (const lesson of curriculumLessons.value) {
+    const secId = lesson.sectionId
+    if (secId == null) continue
+    if (!grouped.has(secId)) {
+      grouped.set(secId, [])
+    }
+    grouped.get(secId).push(lesson)
+  }
+  return grouped
+})
+
+const hasMoreCurriculum = computed(() => {
+  return curriculumPage.value + 1 < curriculumTotalPages.value
+})
+
+const sectionLessons = (section) => {
+  if (!section) return []
+  const loaded = lessonsBySection.value.get(section.id)
+  if (loaded && loaded.length > 0) return loaded
+  return Array.isArray(section.lessons) ? section.lessons : []
+}
+
+const sectionLessonCount = (section) => {
+  if (!section) return 0
+  if (typeof section.lessonCount === 'number') return section.lessonCount
+  return sectionLessons(section).length
+}
 
 // Helpers
 const formatDuration = (minutes) => {

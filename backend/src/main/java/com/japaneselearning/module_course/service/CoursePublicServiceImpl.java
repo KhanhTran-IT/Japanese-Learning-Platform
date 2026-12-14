@@ -174,47 +174,34 @@ public class CoursePublicServiceImpl implements CoursePublicService {
         Course course = courseRepository.findBySlugAndStatus(slug, CourseStatus.PUBLISHED)
                 .orElseThrow(() -> new AppException(ErrorCode.COURSE_NOT_FOUND));
 
-        // Use lightweight projections so non-preview LONGTEXT content and media URLs are never fetched
+        // Progressive loading: initial course detail returns only course metadata and section summaries
         List<CourseSectionRepository.SectionPublicProjection> sections =
                 courseSectionRepository.findPublishedPublicSectionsByCourseId(course.getId(), CourseStatus.PUBLISHED);
-        List<LessonRepository.LessonPublicMetadataProjection> allLessons =
-                lessonRepository.findPublishedPublicLessonMetadataByCourseId(
-                        course.getId(), CourseStatus.PUBLISHED, CourseStatus.PUBLISHED);
 
-        boolean hasPreviewLessons = allLessons.stream()
-                .anyMatch(lesson -> Boolean.TRUE.equals(lesson.getIsPreview()));
+        Map<Long, Integer> lessonCountBySectionId = sections.isEmpty()
+                ? Collections.emptyMap()
+                : toSectionLessonCountMap(lessonRepository.countPublishedLessonsBySectionForCourse(
+                        course.getId(), CourseStatus.PUBLISHED, CourseStatus.PUBLISHED));
 
-        Map<Long, LessonRepository.LessonPreviewPayloadProjection> previewPayloadById = hasPreviewLessons
-                ? lessonRepository.findPublishedPreviewPayloadsByCourseId(
-                                course.getId(), CourseStatus.PUBLISHED, CourseStatus.PUBLISHED)
-                        .stream()
-                        .collect(Collectors.toMap(
-                                LessonRepository.LessonPreviewPayloadProjection::getId,
-                                p -> p,
-                                (existing, replacement) -> existing
-                        ))
-                : Collections.emptyMap();
-
-        // Group lessons by section ID in memory
-        Map<Long, List<LessonRepository.LessonPublicMetadataProjection>> lessonsBySectionId = allLessons.stream()
-                .collect(Collectors.groupingBy(LessonRepository.LessonPublicMetadataProjection::getSectionId));
+        Long firstLessonId = null;
+        if (!sections.isEmpty()) {
+            Page<LessonRepository.LessonPublicMetadataProjection> firstLessonPage =
+                    lessonRepository.findPublishedPublicLessonMetadataPageByCourseId(
+                            course.getId(), CourseStatus.PUBLISHED, CourseStatus.PUBLISHED, PageRequest.of(0, 1));
+            if (firstLessonPage != null && !firstLessonPage.isEmpty()) {
+                firstLessonId = firstLessonPage.getContent().get(0).getId();
+            }
+        }
 
         List<SectionPublicRes> sectionResList = sections.stream()
-                .map(section -> {
-                    List<LessonRepository.LessonPublicMetadataProjection> sectionLessons =
-                            lessonsBySectionId.getOrDefault(section.getId(), Collections.emptyList());
-                    List<LessonPublicRes> lessonResList = sectionLessons.stream()
-                            .map(lesson -> mapToLessonPublicRes(lesson, previewPayloadById))
-                            .toList();
-
-                    return SectionPublicRes.builder()
-                            .id(section.getId())
-                            .title(section.getTitle())
-                            .description(section.getDescription())
-                            .sortOrder(section.getSortOrder())
-                            .lessons(lessonResList)
-                            .build();
-                })
+                .map(section -> SectionPublicRes.builder()
+                        .id(section.getId())
+                        .title(section.getTitle())
+                        .description(section.getDescription())
+                        .sortOrder(section.getSortOrder())
+                        .lessonCount(lessonCountBySectionId.getOrDefault(section.getId(), 0))
+                        .lessons(Collections.emptyList())
+                        .build())
                 .toList();
 
         Boolean isEnrolled = false;
@@ -256,6 +243,7 @@ public class CoursePublicServiceImpl implements CoursePublicService {
                 .totalLessons(course.getTotalLessons())
                 .isEnrolled(isEnrolled)
                 .lastLessonId(lastLessonId)
+                .firstLessonId(firstLessonId)
                 .sections(sectionResList)
                 .build();
     }
@@ -274,49 +262,33 @@ public class CoursePublicServiceImpl implements CoursePublicService {
                 lessonRepository.findPublishedPublicLessonMetadataPageByCourseId(
                         course.getId(), CourseStatus.PUBLISHED, CourseStatus.PUBLISHED, boundedPageable);
 
-        List<Long> previewLessonIds = page.getContent().stream()
-                .filter(l -> Boolean.TRUE.equals(l.getIsPreview()))
-                .map(LessonRepository.LessonPublicMetadataProjection::getId)
-                .toList();
-
-        Map<Long, LessonRepository.LessonPreviewPayloadProjection> previewPayloadById = previewLessonIds.isEmpty()
-                ? Collections.emptyMap()
-                : lessonRepository.findPublishedPreviewPayloadsByLessonIds(
-                                previewLessonIds, CourseStatus.PUBLISHED, CourseStatus.PUBLISHED)
-                        .stream()
-                        .collect(Collectors.toMap(
-                                LessonRepository.LessonPreviewPayloadProjection::getId,
-                                p -> p,
-                                (existing, replacement) -> existing
-                        ));
-
-        return page.map(lesson -> mapToLessonPublicRes(lesson, previewPayloadById));
+        return page.map(this::mapToLessonPublicMetadataRes);
     }
 
-    private LessonPublicRes mapToLessonPublicRes(
-            LessonRepository.LessonPublicMetadataProjection lesson,
-            Map<Long, LessonRepository.LessonPreviewPayloadProjection> previewPayloadById) {
-        LessonPublicRes lessonRes = LessonPublicRes.builder()
+    private Map<Long, Integer> toSectionLessonCountMap(List<Object[]> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<Long, Integer> counts = new java.util.HashMap<>();
+        for (Object[] row : rows) {
+            if (row != null && row.length >= 2 && row[0] instanceof Number sectionId && row[1] instanceof Number count) {
+                counts.put(sectionId.longValue(), count.intValue());
+            }
+        }
+        return counts;
+    }
+
+    private LessonPublicRes mapToLessonPublicMetadataRes(LessonRepository.LessonPublicMetadataProjection lesson) {
+        return LessonPublicRes.builder()
                 .id(lesson.getId())
+                .sectionId(lesson.getSectionId())
                 .title(lesson.getTitle())
                 .slug(lesson.getSlug())
                 .isPreview(lesson.getIsPreview())
                 .sortOrder(lesson.getSortOrder())
                 .durationMinutes(lesson.getDurationMinutes())
+                .content(null)
+                .videoUrl(null)
                 .build();
-
-        // Data Protection: Expose content and videoUrl exclusively for preview lessons
-        if (Boolean.TRUE.equals(lesson.getIsPreview())) {
-            LessonRepository.LessonPreviewPayloadProjection previewPayload = previewPayloadById.get(lesson.getId());
-            if (previewPayload != null) {
-                lessonRes.setContent(previewPayload.getContent());
-                lessonRes.setVideoUrl(previewPayload.getVideoUrl());
-            }
-        } else {
-            lessonRes.setContent(null);
-            lessonRes.setVideoUrl(null);
-        }
-
-        return lessonRes;
     }
 }

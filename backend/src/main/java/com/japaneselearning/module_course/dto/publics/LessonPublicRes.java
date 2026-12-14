@@ -11,6 +11,7 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class LessonPublicRes {
     private Long id;
+    private Long sectionId;
     private String title;
     private String slug;
     private String content; // Sẽ gán null nếu không học thử
