@@ -23,6 +23,7 @@ import com.japaneselearning.module_auth.util.CookieUtil;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import com.japaneselearning.common.security.RateLimiterService;
+import com.japaneselearning.common.security.TrustedClientIpResolver;
 
 @RestController
 @RequestMapping("/api/auth")
@@ -33,15 +34,13 @@ public class AuthController {
     private final AuthService authService;
     private final CookieUtil cookieUtil;
     private final RateLimiterService rateLimiterService;
+    private final TrustedClientIpResolver clientIpResolver;
 
     /**
-     * Gets the client IP address.
-     * With server.forward-headers-strategy=framework, Spring automatically
-     * resolves the real client IP from trusted proxy headers (X-Forwarded-For).
-     * No manual header parsing needed.
+     * Resolves the effective client IP address using the shared trusted proxy resolver.
      */
     private String getClientIp(HttpServletRequest request) {
-        return request.getRemoteAddr();
+        return clientIpResolver.resolve(request);
     }
 
     @PostMapping("/register")

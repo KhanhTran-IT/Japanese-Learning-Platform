@@ -1,5 +1,6 @@
 package com.japaneselearning.common.logging;
 
+import com.japaneselearning.common.security.TrustedClientIpResolver;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import org.junit.jupiter.api.AfterEach;
@@ -112,20 +113,39 @@ class CorrelationIdFilterTest {
     }
 
     @Test
-    @DisplayName("Should extract client IP from X-Forwarded-For header")
-    void shouldExtractClientIpFromXForwardedFor() throws ServletException, IOException {
+    @DisplayName("Should ignore X-Forwarded-For when direct client is untrusted")
+    void shouldIgnoreXForwardedForWhenUntrusted() throws ServletException, IOException {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/test");
-        request.addHeader("X-Forwarded-For", "10.0.0.1, 192.168.1.1, 172.16.0.1");
+        request.setRemoteAddr("198.51.100.25");
+        request.addHeader("X-Forwarded-For", "10.0.0.1, 192.168.1.1");
         MockHttpServletResponse response = new MockHttpServletResponse();
         FilterChain chain = mock(FilterChain.class);
 
         doAnswer(invocation -> {
-            // Should take the first IP (original client)
-            assertThat(MDC.get(CorrelationIdFilter.MDC_CLIENT_IP)).isEqualTo("10.0.0.1");
+            assertThat(MDC.get(CorrelationIdFilter.MDC_CLIENT_IP)).isEqualTo("198.51.100.25");
             return null;
         }).when(chain).doFilter(request, response);
 
         filter.doFilterInternal(request, response, chain);
+    }
+
+    @Test
+    @DisplayName("Should extract client IP from X-Forwarded-For when sent through trusted proxies")
+    void shouldExtractClientIpFromXForwardedFor() throws ServletException, IOException {
+        CorrelationIdFilter trustedFilter = new CorrelationIdFilter(
+                new TrustedClientIpResolver(true, java.util.List.of("127.0.0.1/32", "172.16.0.0/12", "192.168.0.0/16")));
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/test");
+        request.setRemoteAddr("127.0.0.1");
+        request.addHeader("X-Forwarded-For", "203.0.113.10, 192.168.1.1, 172.16.0.1");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        FilterChain chain = mock(FilterChain.class);
+
+        doAnswer(invocation -> {
+            assertThat(MDC.get(CorrelationIdFilter.MDC_CLIENT_IP)).isEqualTo("203.0.113.10");
+            return null;
+        }).when(chain).doFilter(request, response);
+
+        trustedFilter.doFilterInternal(request, response, chain);
     }
 
     @Test
