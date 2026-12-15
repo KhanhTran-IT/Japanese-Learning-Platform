@@ -8987,3 +8987,36 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] `CourseDetailPage.vue` tải trang đầu (`size: 50`) và hỗ trợ "Tải thêm bài học"
 - [x] Giữ nguyên publication filtering, preview security, enrollment status và điều hướng
 - [x] Backend (15/15) và Frontend (15/15) tests pass 100%
+
+
+---
+
+### 15/12/2026 - Chuẩn hóa Trusted Client-IP Resolution cho Rate Limit, Logging & Audit (#529)
+
+### 1. Mục tiêu
+
+- Thay thế logic đọc IP rời rạc bằng một `TrustedClientIpResolver` dùng chung cho `AuthController` (rate limiting), `CorrelationIdFilter` (MDC logging), và `AuditServiceImpl` (audit events).
+- Không bao giờ tin `X-Forwarded-For` hoặc `Forwarded` từ client trực tiếp không thuộc `trustedProxies` CIDR; hỗ trợ multi-hop, IPv4, IPv6, và fallback an toàn về `remoteAddr`.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`TrustedClientIpResolver`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/security/TrustedClientIpResolver.java) & [`ClientIpProperties`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/security/ClientIpProperties.java): cấu hình `app.security.client-ip.trust-forwarded-headers` và `trusted-proxies` CIDR; duyệt right-to-left qua `X-Forwarded-For` và RFC 7239 `Forwarded`.
+- [`application.yml`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/application.yml) & [`application-prod.yml`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/application-prod.yml): tắt `server.forward-headers-strategy: none` và khai báo explicit production proxy CIDRs.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- **Targeted Tests** (`TrustedClientIpResolverTest`, `CorrelationIdFilterTest`, `AuthRateLimitIT`, `ClientIpResolutionIT`): **17/17 passed** (`0 failures, 0 errors, 0 skipped`).
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Một `TrustedClientIpResolver` duy nhất cho rate limiting, MDC logging và audit events
+- [x] Chặn hoàn toàn header spoofing từ client trực tiếp không tin cậy
+- [x] Hỗ trợ CIDR IPv4/IPv6, multi-hop right-to-left, malformed IP fallback
+- [x] Giữ nguyên hành vi rate-limit khi cấu hình proxy hợp lệ
+- [x] Unit + Integration tests (17/17) pass 100%

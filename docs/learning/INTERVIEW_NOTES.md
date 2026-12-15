@@ -7446,3 +7446,20 @@ Trả lời:
 Trả lời:
 - Backend bổ sung `firstLessonId` (lấy bằng `PageRequest.of(0, 1)` trên metadata đã publish) vào `CourseDetailPublicRes`.
 - Trên frontend, `getFirstLessonId()` ưu tiên `course.firstLessonId`, fallback sang bài học đầu tiên trong `curriculumLessons` đã tải, nên `handleContinueLearning()` và `handleEnroll()` luôn điều hướng chính xác kể cả trước khi tải hết các trang.
+
+
+---
+
+## Trusted Client-IP Resolution (#529)
+
+#### Câu 1: Vì sao không nên lấy IP đầu tiên (bên trái nhất) của `X-Forwarded-For`, kể cả khi request đi qua reverse proxy tin cậy?
+
+Trả lời:
+- Client có thể tự chèn sẵn `X-Forwarded-For: 6.6.6.6` trước khi gửi request tới proxy. Proxy tin cậy sẽ nối IP thật của client vào cuối thành `6.6.6.6, 198.51.100.42`.
+- Nếu lấy phần tử đầu tiên, attacker dễ dàng bypass IP rate limiting và làm giả audit logs. Duyệt từ **phải sang trái** và dừng ở IP đầu tiên không nằm trong `trustedProxies` CIDR sẽ lấy đúng `198.51.100.42`.
+
+#### Câu 2: Vì sao phải tắt `server.forward-headers-strategy=framework` khi tự quản lý `TrustedClientIpResolver`?
+
+Trả lời:
+- `ForwardedHeaderFilter` của Spring chạy ở `HIGHEST_PRECEDENCE` và sẽ ghi đè `request.getRemoteAddr()` dựa trên `X-Forwarded-For` / `Forwarded` trước khi filter hoặc controller kịp kiểm tra CIDR tin cậy.
+- Đặt `server.forward-headers-strategy: none` giữ nguyên `request.getRemoteAddr()` là địa chỉ socket thật, đảm bảo `TrustedClientIpResolver` là nguồn sự thật duy nhất cho cả rate limiting, MDC logging và audit events.
