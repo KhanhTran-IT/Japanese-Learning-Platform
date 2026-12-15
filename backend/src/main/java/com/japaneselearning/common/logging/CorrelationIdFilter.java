@@ -1,11 +1,13 @@
 package com.japaneselearning.common.logging;
 
+import com.japaneselearning.common.security.TrustedClientIpResolver;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.lang.NonNull;
@@ -51,6 +53,17 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
     public static final String MDC_REQUEST_URI = "requestUri";
     public static final String MDC_CLIENT_IP = "clientIp";
 
+    private final TrustedClientIpResolver clientIpResolver;
+
+    public CorrelationIdFilter() {
+        this(new TrustedClientIpResolver());
+    }
+
+    @Autowired
+    public CorrelationIdFilter(TrustedClientIpResolver clientIpResolver) {
+        this.clientIpResolver = clientIpResolver != null ? clientIpResolver : new TrustedClientIpResolver();
+    }
+
     @Override
     protected void doFilterInternal(
             @NonNull HttpServletRequest request,
@@ -89,15 +102,9 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
     }
 
     /**
-     * Extracts client IP from proxy headers (X-Forwarded-For) or falls back to remote address.
-     * Takes only the first IP in X-Forwarded-For chain (the original client).
+     * Resolves client IP using the shared {@link TrustedClientIpResolver}.
      */
     private String getClientIp(HttpServletRequest request) {
-        String xff = request.getHeader("X-Forwarded-For");
-        if (xff != null && !xff.isBlank()) {
-            // X-Forwarded-For can be "client, proxy1, proxy2" — take the first
-            return xff.split(",")[0].trim();
-        }
-        return request.getRemoteAddr();
+        return clientIpResolver.resolve(request);
     }
 }

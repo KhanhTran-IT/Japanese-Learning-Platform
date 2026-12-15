@@ -1,6 +1,7 @@
 package com.japaneselearning.common.audit;
 
 import com.japaneselearning.common.logging.CorrelationIdFilter;
+import com.japaneselearning.common.security.TrustedClientIpResolver;
 import com.japaneselearning.common.observability.ObservabilityMetrics;
 import com.japaneselearning.module_user.entity.User;
 import com.japaneselearning.module_user.repository.UserRepository;
@@ -44,6 +45,9 @@ public class AuditServiceImpl implements AuditService {
     private final Clock clock;
     private final AuditOutboxService auditOutboxService;
     private final ObservabilityMetrics metrics;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TrustedClientIpResolver clientIpResolver;
 
     public AuditServiceImpl(AuditLogRepository auditLogRepository, AuditDataRedactor auditDataRedactor, UserRepository userRepository) {
         this(auditLogRepository, auditDataRedactor, userRepository, Clock.systemUTC(), null, null);
@@ -270,7 +274,7 @@ public class AuditServiceImpl implements AuditService {
             if (event.getClientIp() == null || event.getClientIp().isBlank()) {
                 String ip = MDC.get(CorrelationIdFilter.MDC_CLIENT_IP);
                 if (ip == null || ip.isBlank()) {
-                    ip = request.getRemoteAddr();
+                    ip = clientIpResolver != null ? clientIpResolver.resolve(request) : request.getRemoteAddr();
                 }
                 event.setClientIp(ip);
             }
