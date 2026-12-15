@@ -12440,3 +12440,15 @@ Thay vì nhồi toàn bộ cây chương/bài học vào response đầu tiên c
 2. **Bounded Metadata-Only Curriculum (`GET /api/v1/courses/{slug}/curriculum?page=0&size=50`)**:
    - Frontend tải từng trang metadata bài học (kèm `sectionId`) và nhóm vào các chương tương ứng, hiển thị nút **"Tải thêm bài học"** nếu `page + 1 < totalPages`.
    - `LONGTEXT content` và `videoUrl` (kể cả bài học thử `isPreview = true`) **không bao giờ** được query trong danh sách giáo trình, chỉ được tải khi người dùng click mở bài học cụ thể.
+
+
+---
+
+## 270. Trusted Proxy Client-IP Resolution & Right-to-Left Hop Walking 🟢
+
+### Khái niệm là gì?
+
+Khi ứng dụng chạy sau reverse proxy (Nginx/Caddy/ALB), việc lấy IP đầu tiên trong `X-Forwarded-For` (`xff.split(",")[0]`) là một lỗ hổng kinh điển:
+1. **Direct Client Spoofing**: Nếu client kết nối trực tiếp (không qua trusted proxy) và tự gửi `X-Forwarded-For: 1.2.3.4`, server không được phép tin header đó mà phải lấy `request.getRemoteAddr()`.
+2. **Right-to-Left Hop Walking**: Khi client đi qua chuỗi trusted proxy (`spoofed, real-client, proxy1, proxy2`), mỗi proxy nối IP nguồn vào **bên phải**. Do đó phải duyệt từ phải sang trái, bỏ qua các hop thuộc `trustedProxies` CIDR, và dừng lại ở IP **không tin cậy đầu tiên** (`real-client`). Nếu gặp hop malformed thì dừng ngay và không tin bất kỳ giá trị nào bên trái nó.
+3. **Zero-DNS IP Validation**: Chỉ parse các chuỗi IPv4/IPv6 literal hợp lệ (hỗ trợ port và dấu ngoặc vuông `[2001:db8::1]:4711` của RFC 7239 `Forwarded`), tuyệt đối không gọi `InetAddress.getByName` trên hostname để tránh blocking DNS lookup.

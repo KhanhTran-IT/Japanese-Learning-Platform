@@ -3837,3 +3837,22 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 2. Chuyển `getPublishedCourseCurriculum` chỉ trả metadata bài học (kèm `sectionId`, size clamp `[1, 100]`, default `50`), không bao giờ fetch `LONGTEXT content` hay `videoUrl` cho đến khi người dùng mở bài học.
 3. Cập nhật [`CourseDetailPage.vue`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/public/CourseDetailPage.vue) tải trang đầu của `/curriculum` (`size: 50`), nhóm theo `sectionId`, và hỗ trợ nút **"Tải thêm bài học"** khi còn trang tiếp theo.
 4. Cập nhật & bổ sung tests backend (`CoursePublicServiceImplTest`, `CourseDetailCurriculumPerformanceAndSecurityIT`, `CoursePublicControllerIT` -> **15/15 PASS**) và frontend (`course.service.spec.js`, `CourseDetailPage.spec.js` -> **15/15 PASS**).
+
+
+---
+
+### Bug #100: Untrusted `X-Forwarded-For` Spoofing & Inconsistent Client IP Resolution (#529)
+
+- **Ngày phát hiện:** 15/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🔴 Critical (Security: `CorrelationIdFilter` tin tưởng mù quáng IP đầu tiên trong `X-Forwarded-For` từ mọi client trực tiếp — cho phép attacker giả mạo IP trong MDC logs và audit events; trong khi `AuthController` dùng `request.getRemoteAddr()` với `server.forward-headers-strategy=framework` không giới hạn trusted proxy CIDR, gây lệch IP giữa rate limiting và logging/audit)
+- **Thành phần ảnh hưởng:**
+  - [`TrustedClientIpResolver.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/security/TrustedClientIpResolver.java), [`ClientIpProperties.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/security/ClientIpProperties.java)
+  - [`AuthController.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_auth/controller/AuthController.java), [`CorrelationIdFilter.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/logging/CorrelationIdFilter.java), [`AuditServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/audit/AuditServiceImpl.java)
+  - [`application.yml`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/application.yml), [`application-prod.yml`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/application-prod.yml)
+
+**Cách fix:**
+1. Tạo [`TrustedClientIpResolver`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/common/security/TrustedClientIpResolver.java) hỗ trợ toggle `trust-forwarded-headers`, danh sách CIDR proxy tin cậy (IPv4 & IPv6), duyệt `X-Forwarded-For` / RFC 7239 `Forwarded` từ phải sang trái, kiểm tra IP literal không gây DNS lookup, và fallback an toàn về socket `remoteAddr`.
+2. Đặt `server.forward-headers-strategy: none` ở `application.yml`, mặc định `trust-forwarded-headers: false`, và cấu hình `trusted-proxies` CIDR rõ ràng ở `application-prod.yml`.
+3. Chuẩn hóa `AuthController`, `CorrelationIdFilter`, và `AuditServiceImpl` cùng dùng `TrustedClientIpResolver`.
+4. Bổ sung [`TrustedClientIpResolverTest`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/common/security/TrustedClientIpResolverTest.java), [`ClientIpResolutionIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_auth/controller/ClientIpResolutionIT.java), và cập nhật [`CorrelationIdFilterTest`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/common/logging/CorrelationIdFilterTest.java) -> **17/17 PASS**.
