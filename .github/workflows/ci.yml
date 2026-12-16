@@ -348,6 +348,9 @@ jobs:
             --management.endpoint.health.probes.enabled=true \
             --management.health.livenessstate.enabled=true \
             --management.health.readinessstate.enabled=true \
+            --app.rate-limit.login.max-attempts-per-ip=10000 \
+            --app.rate-limit.login.max-attempts-per-email=10000 \
+            --app.rate-limit.refresh.max-attempts-per-ip=10000 \
             > ../reports/backend-app.log 2>&1 &
           echo $! > ../backend.pid
           echo "Backend application launched with PID $(cat ../backend.pid)"
@@ -367,15 +370,22 @@ jobs:
           echo "=== Backend Application Log (last 100 lines) ==="
           cat reports/backend-app.log | tail -n 100 || true
 
-      - name: Execute Controlled Read Load Tests
+      - name: Execute Production Hot-Path Load Tests
         env:
           TARGET_URL: "http://localhost:8080"
+          LOAD_PROFILE: "mixed"
           LOAD_CONCURRENCY: 10
-          LOAD_TOTAL_REQUESTS: 200
+          LOAD_TOTAL_REQUESTS: 220
+          PERF_STUDENT_COUNT: 10
+          PERF_ADMIN_EMAIL: "admin@example.com"
+          PERF_ADMIN_PASSWORD: "Password@123456"
+          REDIS_HOST: "127.0.0.1"
+          REDIS_PORT: 6379
           OUTPUT_DIR: "reports"
           SLA_MAX_P95_MS: 300
           SLA_MAX_P99_MS: 600
           SLA_MAX_ERROR_RATE_PCT: 0.0
+          SLA_MAX_DB_POOL_TIMEOUTS: 0
         run: |
           node scripts/ci/load_test.mjs
 
