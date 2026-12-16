@@ -12452,3 +12452,18 @@ Khi ứng dụng chạy sau reverse proxy (Nginx/Caddy/ALB), việc lấy IP đ�
 1. **Direct Client Spoofing**: Nếu client kết nối trực tiếp (không qua trusted proxy) và tự gửi `X-Forwarded-For: 1.2.3.4`, server không được phép tin header đó mà phải lấy `request.getRemoteAddr()`.
 2. **Right-to-Left Hop Walking**: Khi client đi qua chuỗi trusted proxy (`spoofed, real-client, proxy1, proxy2`), mỗi proxy nối IP nguồn vào **bên phải**. Do đó phải duyệt từ phải sang trái, bỏ qua các hop thuộc `trustedProxies` CIDR, và dừng lại ở IP **không tin cậy đầu tiên** (`real-client`). Nếu gặp hop malformed thì dừng ngay và không tin bất kỳ giá trị nào bên trái nó.
 3. **Zero-DNS IP Validation**: Chỉ parse các chuỗi IPv4/IPv6 literal hợp lệ (hỗ trợ port và dấu ngoặc vuông `[2001:db8::1]:4711` của RFC 7239 `Forwarded`), tuyệt đối không gọi `InetAddress.getByName` trên hostname để tránh blocking DNS lookup.
+
+
+---
+
+## 271. Production Hot-Path Load Testing, Sub-Second JWT `jti` & Pool Pressure 🟢
+
+### Khái niệm là gì?
+
+1. **Hot-Path Load Testing cô lập & an toàn**:
+   - Thay vì chỉ ping `/health`, load test cần mô phỏng cả luồng authenticated (`login`, `refresh-token`, `dashboard progress`, `my-courses`, `curriculum`, `lesson progress`, `quiz discovery`, `quiz history`) với tài khoản test cô lập (`perf-student-<runId>-<i>@loadtest.local`) và **production safety guard** chặn chạy mutating/seeding lên non-local URL.
+   - Mỗi virtual worker giữ một session riêng để luồng `refresh-token` rotation tuần tự theo worker, không tự gây false-positive reuse detection giữa các worker.
+2. **Sub-Second JWT Uniqueness (`jti`)**:
+   - JWT `iat`/`exp` có độ phân giải theo **giây**. Nếu không có `jti` (`UUID.randomUUID()`), hai lần `generateRefreshToken` cho cùng một user trong cùng 1 giây sẽ tạo chuỗi JWT giống hệt nhau và đụng unique constraint `uq_refresh_tokens_token_hash`.
+3. **Infrastructure Pressure & SLA**:
+   - Thu thập p50/p95/p99, throughput, error rate theo từng endpoint, kết hợp lấy mẫu HikariCP (`active`, `pending`, `timeout`, `max`) và probe Redis (`PING`) để phát hiện sớm nghẽn connection pool.
