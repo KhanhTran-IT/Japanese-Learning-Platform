@@ -9020,3 +9020,39 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Hỗ trợ CIDR IPv4/IPv6, multi-hop right-to-left, malformed IP fallback
 - [x] Giữ nguyên hành vi rate-limit khi cấu hình proxy hợp lệ
 - [x] Unit + Integration tests (17/17) pass 100%
+
+
+---
+
+### 16/12/2026 - Mở rộng CI Load Test sang Production Hot Paths & SLA Observability (#532)
+
+### 1. Mục tiêu
+
+- Mở rộng `scripts/ci/load_test.mjs` từ public read-only sang kiểm thử đầy đủ các production hot paths (public + authenticated student flows).
+- Đo p50/p95/p99, throughput, error rate theo từng endpoint, áp lực HikariCP connection pool, và trạng thái Redis; xuất báo cáo JSON/Markdown với ngưỡng SLA rõ ràng.
+- Đảm bảo cô lập dữ liệu test và an toàn tuyệt đối cho production.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`load_test.mjs`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/scripts/ci/load_test.mjs) & [`test_load_test.mjs`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/scripts/ci/test_load_test.mjs): bổ sung 8 authenticated/public hot paths mới, production safety guard, HikariCP & Redis probes, và báo cáo chi tiết theo endpoint.
+- [`JwtUtil`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_auth/util/JwtUtil.java): thêm `jti` UUID vào refresh token để tránh trùng `token_hash` trong cùng 1 giây.
+- [`ci.yml`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/.github/workflows/ci.yml): cấu hình `LOAD_PROFILE=mixed`, rate-limit override trên container CI, dọn `*.lastUpdated` và retry `-U` khi package JAR.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- `node --test scripts/ci/test_load_test.mjs`: **2/2 passed**.
+- `mvn test -Dtest=RefreshTokenLifecycleIT,RefreshTokenConcurrencyIT`: **5/5 passed**.
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Giữ nguyên các public endpoint checks hiện có
+- [x] Seed học viên & khóa học cô lập, có production safety guard
+- [x] Đo p50/p95/p99, throughput, error rate theo endpoint, HikariCP và Redis
+- [x] Sửa `JwtUtil` `jti` và `refresh_token` cookie name khớp backend
+- [x] CI workflow dọn `*.lastUpdated` và cấu hình SLA thresholds rõ ràng

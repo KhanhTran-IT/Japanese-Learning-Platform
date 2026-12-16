@@ -7463,3 +7463,20 @@ Trả lời:
 Trả lời:
 - `ForwardedHeaderFilter` của Spring chạy ở `HIGHEST_PRECEDENCE` và sẽ ghi đè `request.getRemoteAddr()` dựa trên `X-Forwarded-For` / `Forwarded` trước khi filter hoặc controller kịp kiểm tra CIDR tin cậy.
 - Đặt `server.forward-headers-strategy: none` giữ nguyên `request.getRemoteAddr()` là địa chỉ socket thật, đảm bảo `TrustedClientIpResolver` là nguồn sự thật duy nhất cho cả rate limiting, MDC logging và audit events.
+
+
+---
+
+## Production Hot-Path Load Testing & Sub-Second JWT `jti` (#532)
+
+#### Câu 1: Vì sao `JwtUtil.generateRefreshToken` cần thêm `jti` (UUID) khi đã có `userId`, `sub`, `iat`, `exp`?
+
+Trả lời:
+- JWT `iat` và `exp` chỉ có độ chính xác tới **giây**. Trong kịch bản tải cao (hoặc user login/refresh 2 lần trong cùng 1 giây), token sinh ra sẽ giống hệt nhau nếu không có `jti` ngẫu nhiên.
+- Vì DB lưu `SHA-256(refreshToken)` với unique constraint `uq_refresh_tokens_token_hash`, hai token giống nhau sẽ gây `DataIntegrityViolationException`. Thêm `jti = UUID.randomUUID()` đảm bảo tính duy nhất tuyệt đối.
+
+#### Câu 2: Làm sao chạy load test có bước seed dữ liệu và ghi tiến độ học tập trong CI mà không bao giờ đụng tới dữ liệu production?
+
+Trả lời:
+- `load_test.mjs` kiểm tra hostname của `TARGET_URL`: nếu không phải `localhost`/`127.0.0.1`/`::1` và không có `PERF_ALLOW_REMOTE_SEED=true`, script từ chối chạy ngay lập tức (`exit 1`).
+- Dữ liệu test dùng email cô lập theo `runId` (`@loadtest.local`) và khóa học test riêng trên container MariaDB/Redis tạm thời của GitHub Actions.

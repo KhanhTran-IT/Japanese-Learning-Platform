@@ -3856,3 +3856,22 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 2. Đặt `server.forward-headers-strategy: none` ở `application.yml`, mặc định `trust-forwarded-headers: false`, và cấu hình `trusted-proxies` CIDR rõ ràng ở `application-prod.yml`.
 3. Chuẩn hóa `AuthController`, `CorrelationIdFilter`, và `AuditServiceImpl` cùng dùng `TrustedClientIpResolver`.
 4. Bổ sung [`TrustedClientIpResolverTest`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/common/security/TrustedClientIpResolverTest.java), [`ClientIpResolutionIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_auth/controller/ClientIpResolutionIT.java), và cập nhật [`CorrelationIdFilterTest`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/common/logging/CorrelationIdFilterTest.java) -> **17/17 PASS**.
+
+
+---
+
+### Bug #101: Sub-Second Refresh-Token Hash Collision & CI Load-Test Seeding Gaps (#532)
+
+- **Ngày phát hiện:** 16/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟠 High (Concurrency & CI Reliability: `JwtUtil.generateRefreshToken` không có claim `jti` (UUID) nên 2 lần login/refresh trong cùng 1 giây sinh trùng JWT và trùng `token_hash` trên `uq_refresh_tokens_token_hash`; ngoài ra `load_test.mjs` seed section/lesson ở trạng thái `DRAFT`, dùng sai tên cookie `refreshToken` thay vì `refresh_token`, và thiếu `confirmPassword` khi đăng ký)
+- **Thành phần ảnh hưởng:**
+  - [`JwtUtil.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_auth/util/JwtUtil.java)
+  - [`load_test.mjs`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/scripts/ci/load_test.mjs), [`test_load_test.mjs`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/scripts/ci/test_load_test.mjs)
+  - [`ci.yml`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/.github/workflows/ci.yml)
+
+**Cách fix:**
+1. Thêm `claims.put("jti", UUID.randomUUID().toString())` trong `JwtUtil.generateRefreshToken(User)` để mọi refresh token đều có hash duy nhất kể cả khi gọi nhiều lần trong cùng một giây.
+2. Cập nhật `load_test.mjs`: gửi `confirmPassword` khi đăng ký, dùng cookie `refresh_token`, publish section/lesson sang `PUBLISHED` trước khi publish course, và chặn chạy mutating/seeding lên non-local URL.
+3. Cập nhật `ci.yml`: xóa cả `*.lastUpdated` cùng `_remote.repositories` và thêm fallback retry `-U` (bỏ `-itr`) khi `package -DskipTests` gặp lỗi cache plugin descriptor.
+4. Kiểm thử: `node --test scripts/ci/test_load_test.mjs` (**2/2 PASS**) và `RefreshTokenLifecycleIT,RefreshTokenConcurrencyIT` (**5/5 PASS**).
