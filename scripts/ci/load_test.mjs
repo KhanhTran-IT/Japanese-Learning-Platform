@@ -314,9 +314,9 @@ async function seedIsolatedStudents(courseId) {
       body: JSON.stringify({ email, password: STUDENT_PASSWORD }),
     });
     const accessToken = login.json?.result?.accessToken;
-    const refreshCookie = extractCookieValue(getSetCookies(login.res), 'refreshToken');
+    const refreshCookie = extractCookieValue(getSetCookies(login.res), 'refresh_token');
     if (!login.res.ok || !accessToken || !refreshCookie) {
-      throw new Error(`Failed to login isolated test student ${email}: HTTP ${login.res.status}`);
+      throw new Error(`Failed to login isolated test student ${email}: HTTP ${login.res.status} (accessToken=${Boolean(accessToken)}, refreshCookie=${Boolean(refreshCookie)})`);
     }
 
     if (courseId) {
@@ -388,7 +388,7 @@ if (LOAD_PROFILE !== 'public-only' && studentSessions.length > 0) {
           if (res.ok && json?.result?.accessToken) {
             session.accessToken = json.result.accessToken;
           }
-          const nextCookie = extractCookieValue(getSetCookies(res), 'refreshToken');
+          const nextCookie = extractCookieValue(getSetCookies(res), 'refresh_token');
           if (nextCookie) session.refreshCookie = nextCookie;
         },
       }),
@@ -399,13 +399,13 @@ if (LOAD_PROFILE !== 'public-only' && studentSessions.length > 0) {
         path: '/api/auth/refresh-token',
         method: 'POST',
         headers: {
-          'Cookie': `refreshToken=${session.refreshCookie}`,
+          'Cookie': `refresh_token=${session.refreshCookie}`,
         },
         onResponse: (res, json) => {
           if (res.ok && json?.result?.accessToken) {
             session.accessToken = json.result.accessToken;
           }
-          const nextCookie = extractCookieValue(getSetCookies(res), 'refreshToken');
+          const nextCookie = extractCookieValue(getSetCookies(res), 'refresh_token');
           if (nextCookie) session.refreshCookie = nextCookie;
         },
       }),
