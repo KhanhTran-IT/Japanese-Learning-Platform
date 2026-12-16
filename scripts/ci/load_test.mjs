@@ -300,11 +300,12 @@ async function seedIsolatedStudents(courseId) {
       body: JSON.stringify({
         email,
         password: STUDENT_PASSWORD,
+        confirmPassword: STUDENT_PASSWORD,
         fullName: `Perf Student ${i}`,
       }),
     });
     if (!reg.res.ok) {
-      throw new Error(`Failed to register isolated test student ${email}: HTTP ${reg.res.status}`);
+      throw new Error(`Failed to register isolated test student ${email}: HTTP ${reg.res.status} ${reg.text}`);
     }
 
     const login = await fetchJson('/api/auth/login', {
