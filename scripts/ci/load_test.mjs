@@ -247,6 +247,20 @@ async function discoverOrSeedCourseContext() {
           });
           const sectionId = secRes.json?.result?.id;
           if (sectionId) {
+            await fetchJson(`/api/v1/admin/sections/${sectionId}`, {
+              method: 'PUT',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${adminToken}`,
+              },
+              body: JSON.stringify({
+                title: 'CI Section 1',
+                description: 'Section 1',
+                sortOrder: 1,
+                status: 'PUBLISHED',
+              }),
+            });
+
             const lessonRes = await fetchJson(`/api/v1/admin/sections/${sectionId}/lessons`, {
               method: 'POST',
               headers: {
@@ -262,11 +276,31 @@ async function discoverOrSeedCourseContext() {
               }),
             });
             lessonId = lessonRes.json?.result?.id || null;
+            if (lessonId) {
+              await fetchJson(`/api/v1/admin/lessons/${lessonId}`, {
+                method: 'PUT',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Authorization': `Bearer ${adminToken}`,
+                },
+                body: JSON.stringify({
+                  title: 'CI Lesson 1',
+                  content: 'Isolated CI lesson content',
+                  durationMinutes: 5,
+                  sortOrder: 1,
+                  isPreview: true,
+                  status: 'PUBLISHED',
+                }),
+              });
+            }
           }
-          await fetchJson(`/api/v1/admin/courses/${courseId}/publish`, {
+          const publishRes = await fetchJson(`/api/v1/admin/courses/${courseId}/publish`, {
             method: 'PUT',
             headers: { 'Authorization': `Bearer ${adminToken}` },
           });
+          if (!publishRes.res.ok) {
+            throw new Error(`Failed to publish seeded CI course ${courseId}: HTTP ${publishRes.res.status} ${publishRes.text}`);
+          }
         }
       }
     } catch (err) {
@@ -320,10 +354,13 @@ async function seedIsolatedStudents(courseId) {
     }
 
     if (courseId) {
-      await fetchJson(`/api/v1/courses/${courseId}/enroll`, {
+      const enrollRes = await fetchJson(`/api/v1/courses/${courseId}/enroll`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${accessToken}` },
       });
+      if (!enrollRes.res.ok) {
+        throw new Error(`Failed to enroll isolated test student ${email} in course ${courseId}: HTTP ${enrollRes.res.status} ${enrollRes.text}`);
+      }
     }
 
     sessions.push({
@@ -621,6 +658,10 @@ console.log(` Failed:            ${failedRequests} (${overallSummary.errorRatePc
 console.log(` p50 / p95 / p99:   ${overallSummary.p50.toFixed(2)} / ${overallSummary.p95.toFixed(2)} / ${overallSummary.p99.toFixed(2)} ms`);
 console.log(` DB Pool Peak:      active=${peakHikariActive ?? 'n/a'}, pending=${peakHikariPending ?? 'n/a'}, timeouts=${dbPoolTimeoutsAfter}`);
 console.log(` Redis Probe:       available=${redisInfo.available}, pingMs=${redisInfo.pingLatencyMs ?? 'n/a'}`);
+console.log('--- Endpoint Breakdown ---');
+for (const [name, m] of Object.entries(endpointSummaries)) {
+  console.log(`  ${name.padEnd(28)} count=${m.count}, failed=${m.failedRequests}, p95=${m.p95.toFixed(2)}ms, statuses=${JSON.stringify(m.statusCodes)}`);
+}
 console.log(` Overall Result:    ${testPassed ? '✅ PASSED' : '❌ FAILED'}\n`);
 
 mkdirSync(OUTPUT_DIR, { recursive: true });
