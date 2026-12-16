@@ -12,7 +12,7 @@ const SCRIPT_PATH = resolve('scripts/ci/load_test.mjs');
 
 function startMockBackend() {
   let tokenSeq = 0;
-  const server = http.createServer((req, res) => {
+  const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     const path = url.pathname;
 
@@ -41,6 +41,12 @@ function startMockBackend() {
       });
     }
     if (path === '/api/auth/register') {
+      let bodyStr = '';
+      for await (const chunk of req) bodyStr += chunk;
+      const parsed = JSON.parse(bodyStr || '{}');
+      if (!parsed.confirmPassword || parsed.confirmPassword !== parsed.password) {
+        return sendJson(400, { code: 400, message: 'confirmPassword is required' });
+      }
       return sendJson(200, { code: 1000, result: { id: ++tokenSeq } });
     }
     if (path === '/api/auth/login') {
