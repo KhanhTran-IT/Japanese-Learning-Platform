@@ -54,15 +54,19 @@ function startMockBackend() {
       return sendJson(
         200,
         { code: 1000, result: { accessToken: `access-${tokenSeq}` } },
-        { 'Set-Cookie': `refreshToken=${nextRefresh}; Path=/; HttpOnly` }
+        { 'Set-Cookie': `refresh_token=${nextRefresh}; Path=/; HttpOnly` }
       );
     }
     if (path === '/api/auth/refresh-token') {
+      const cookieHeader = req.headers.cookie || '';
+      if (!cookieHeader.includes('refresh_token=')) {
+        return sendJson(401, { code: 401, message: 'Missing refresh_token cookie' });
+      }
       const nextRefresh = `refresh-${++tokenSeq}`;
       return sendJson(
         200,
         { code: 1000, result: { accessToken: `access-${tokenSeq}` } },
-        { 'Set-Cookie': `refreshToken=${nextRefresh}; Path=/; HttpOnly` }
+        { 'Set-Cookie': `refresh_token=${nextRefresh}; Path=/; HttpOnly` }
       );
     }
     if (path === '/api/v1/courses/10/enroll') {
