@@ -2,7 +2,7 @@
 
 > **Mã tài liệu:** DR-OPS-371  
 > **Áp dụng cho:** Hệ thống Japanese Learning Platform (Môi trường Production)  
-> **Cập nhật lần cuối:** 2026-10-25  
+> **Cập nhật lần cuối:** 2026-12-17  
 
 ---
 
@@ -27,7 +27,7 @@
 Trong hệ thống Japanese Learning Platform, toàn bộ dữ liệu nghiệp vụ có tính lâu dài (persistent state) được lưu trữ tập trung tại **MariaDB 10.11 InnoDB**:
 - **Tài khoản & Phân quyền:** `users`, `roles`, `user_roles`.
 - **Khóa học & Tiến độ học tập:** `courses`, `course_sections`, `lessons`, `course_enrollments`, `lesson_progress`.
-- **Đánh giá & Bài kiểm tra:** `quizzes`, `quiz_questions`, `quiz_answers`, `quiz_attempts`, `quiz_attempt_answers`.
+- **Đánh giá & Bài kiểm tra:** `quizzes`, `questions`, `answers`, `quiz_attempts`, `quiz_attempt_answers`.
 - **Học từ vựng:** `flashcard_decks`, `flashcards`, `flashcard_progress`, `flashcard_review_logs`.
 - **Bảng xếp hạng:** `leaderboard_ranks`.
 - **Đơn hàng & Thanh toán:** `orders`, `order_items`, `payments`.
@@ -68,7 +68,26 @@ Redis **HOÀN TOÀN KHÔNG** lưu trữ:
 | **RPO** (Recovery Point Objective) | **≤ 24 giờ** (Mặc định)<br>**≤ 15 phút** (Khi bật Binlog) | - **Mặc định:** Bản backup toàn phần (Full Dump) được chụp tự động mỗi đêm lúc 02:00 UTC.<br>- **Nâng cao (Point-in-Time Recovery - PITR):** Khi bật MariaDB Binary Logging (`log_bin=ON`), toàn bộ thay đổi giữa 2 lần full backup được lưu trong binlog, cho phép phục hồi về bất kỳ giây nào trước sự cố. |
 | **RTO** (Recovery Time Objective) | **< 30 phút** | Thời gian tối đa để: phát hiện sự cố (5m), tải bản backup mã hóa từ S3 (5m), xác thực checksum & giải mã stream nạp vào MariaDB (10m), backend readiness probe pass (5m), kiểm tra xác nhận (5m). |
 | **Tần suất Kiểm tra Độc lập** | **Hàng ngày** | Script `verify-restore.sh` tự động xác minh cấu trúc và mã băm ngay sau mỗi lần backup. |
+| **Tần suất Diễn tập Tự động** | **Hàng tuần** | GitHub Actions workflow `.github/workflows/restore-drill.yml` chạy tự động Chủ nhật 03:00 UTC (hoặc kích hoạt thủ công `workflow_dispatch`), khôi phục vào container cô lập và xuất báo cáo `restore-drill-report.json` / `.md`. |
 | **Tần suất Diễn tập Toàn diện** | **Hàng quý** | Đội ngũ kỹ thuật thực hiện diễn tập theo kịch bản khôi phục thảm họa (Disaster Recovery Drill). |
+
+### 3.1. Phân công Trách nhiệm & Leo thang Sự cố (Ownership & Escalation)
+
+| Vai trò | Đơn vị / Cá nhân chịu trách nhiệm | Phạm vi Trách nhiệm | Kênh Liên hệ / Leo thang |
+|---|---|---|---|
+| **Backup & DR Primary Owner** | Platform / DevOps On-Call | Vận hành `backup.sh`, giám sát cron/S3 sync, xử lý cảnh báo `CRITICAL` từ `notify.sh` và `restore-drill.yml` | `#ops-alerts` (Slack/Discord) |
+| **Database & Schema Owner** | Backend Lead | Xác nhận tính toàn vẹn Flyway (`flyway_schema_history`), row counts, UTF-8 (`utf8mb4`), và readiness backend sau restore | Incident Bridge / Lead Backend |
+| **DR Drill Reviewer** | Engineering Manager / Lead Ops | Duyệt báo cáo diễn tập hàng tuần/quý (`mariadb-restore-drill-reports`), theo dõi SLA RPO/RTO | Weekly Ops Review |
+| **Security & Key Custodian** | Security Lead | Quản lý `BACKUP_ENCRYPTION_KEY`, `RESTORE_DRILL_ENCRYPTION_KEY` tách biệt hoàn toàn với runtime production | Vault / GitHub Secrets |
+
+### 3.2. Tóm tắt Chính sách Retention
+
+| Tầng dữ liệu | Thời gian lưu (Local & Offsite) | Ghi chú |
+|---|---|---|
+| **Daily Full Encrypted Dump** | **7 ngày** (`RETENTION_DAYS_DAILY=7`) | Chụp 02:00 UTC mỗi ngày |
+| **Weekly Full Encrypted Dump** | **4 tuần** (`RETENTION_WEEKS=4`) | Chụp Chủ nhật hàng tuần |
+| **Monthly Full Encrypted Dump** | **12 tháng** (`RETENTION_MONTHS=12`) | Chụp ngày 01 hàng tháng |
+| **Restore Drill Reports (CI)** | **30 ngày** (`retention-days: 30`) | Artifact `mariadb-restore-drill-reports` trên GitHub Actions |
 
 ---
 
@@ -200,7 +219,7 @@ Hệ thống tích hợp script chuyên dụng [scripts/backup/verify-restore.sh
 Script thực hiện 4 giai đoạn kiểm chứng:
 1. **Xác thực Checksum SHA-256:** Bảo đảm file không suy hao.
 2. **Kiểm tra Cấu trúc Dump:** Đọc stream header xác thực nhãn MariaDB/MySQL và footer `-- Dump completed on ...` (chứng minh dump không bị ngắt giữa chừng).
-3. **Kiểm tra Hiện diện Toàn bộ Bảng Cốt lõi:** Quét stream xác nhận đủ 13 bảng: `users`, `roles`, `user_roles`, `courses`, `course_sections`, `lessons`, `quizzes`, `quiz_questions`, `quiz_answers`, `orders`, `payments`, `refresh_tokens`, `flyway_schema_history`.
+3. **Kiểm tra Hiện diện Toàn bộ Bảng Cốt lõi:** Quét stream xác nhận đủ 13 bảng: `users`, `roles`, `user_roles`, `courses`, `course_sections`, `lessons`, `quizzes`, `questions`, `answers`, `orders`, `payments`, `refresh_tokens`, `flyway_schema_history`.
 4. **Kiểm tra Dữ liệu Thực tế (Sanity Checks):**
    - Đếm số bản ghi migration thành công trong `flyway_schema_history`.
    - Đếm số lượng `users`, `courses`, `lessons`.
@@ -253,7 +272,8 @@ Tích hợp luật cảnh báo trong file cấu hình Prometheus Alertmanager (`
 Diễn tập phục hồi định kỳ (DR Drill) là yêu cầu bắt buộc đối với hệ thống Production nhằm đảm bảo đội ngũ vận hành luôn nắm vững quy trình và các bản sao lưu luôn sẵn sàng phục vụ khi có sự cố.
 
 ### Lịch trình Thực hiện
-- **Tần suất:** Mỗi quý 1 lần (Quý 1, Quý 2, Quý 3, Quý 4).
+- **Diễn tập Tự động Hàng tuần (Automated Encrypted Restore Drill):** Chạy mỗi Chủ nhật lúc 03:00 UTC (hoặc thủ công qua `workflow_dispatch`) thông qua [`.github/workflows/restore-drill.yml`](../.github/workflows/restore-drill.yml). Workflow tuyệt đối không kết nối tới database/Redis production và không sử dụng production runtime credentials; mọi bước giải mã, khôi phục, kiểm tra Flyway/bảng/row-count/UTF-8 và verify teardown đều chạy trên container MariaDB cô lập và xuất báo cáo `restore-drill-report.json` / `restore-drill-report.md` kèm cảnh báo `notify.sh` khi thất bại.
+- **Diễn tập Thủ công Toàn diện:** Mỗi quý 1 lần (Quý 1, Quý 2, Quý 3, Quý 4).
 - **Môi trường:** Máy chủ Staging hoặc máy chủ diễn tập cô lập, **TUYỆT ĐỐI KHÔNG DIỄN TẬP TRỰC TIẾP TRÊN CỤM PRODUCTION**.
 
 ### 6 Bước Thực Hiện Diễn Tập

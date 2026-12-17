@@ -1,0 +1,149 @@
+name: MariaDB Encrypted Restore Drill
+
+on:
+  schedule:
+    # Weekly Sunday 03:00 UTC (10:00 Asia/Ho_Chi_Minh)
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+    inputs:
+      backup_tier:
+        description: 'Backup tier to verify when remote drill bucket is configured'
+        required: false
+        default: 'daily'
+        type: choice
+        options:
+          - daily
+          - weekly
+          - monthly
+
+permissions:
+  contents: read
+
+jobs:
+  encrypted-restore-drill:
+    name: Isolated MariaDB Encrypted Restore Drill
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Prepare isolated drill backup artifact
+        id: prepare_backup
+        env:
+          DRILL_S3_URI: ${{ secrets.RESTORE_DRILL_S3_URI }}
+          DRILL_KEY: ${{ secrets.RESTORE_DRILL_ENCRYPTION_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RESTORE_DRILL_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RESTORE_DRILL_AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ secrets.RESTORE_DRILL_AWS_REGION }}
+          BACKUP_TIER: ${{ inputs.backup_tier || 'daily' }}
+        run: |
+          mkdir -p /tmp/restore-drill reports
+          chmod +x scripts/backup/*.sh
+
+          if [[ -n "${DRILL_S3_URI}" && -n "${DRILL_KEY}" ]]; then
+            echo "Fetching latest encrypted backup from isolated drill store (${BACKUP_TIER})..."
+            LATEST_NAME=$(aws s3 ls "${DRILL_S3_URI%/}/${BACKUP_TIER}/" | grep '\.sql\.gz\.enc$' | sort | tail -n 1 | awk '{print $4}')
+            if [[ -z "${LATEST_NAME}" ]]; then
+              echo "::error::No encrypted backup found under ${DRILL_S3_URI%/}/${BACKUP_TIER}/"
+              exit 1
+            fi
+            BACKUP_PATH="/tmp/restore-drill/${LATEST_NAME}"
+            aws s3 cp "${DRILL_S3_URI%/}/${BACKUP_TIER}/${LATEST_NAME}" "${BACKUP_PATH}"
+            aws s3 cp "${DRILL_S3_URI%/}/${BACKUP_TIER}/${LATEST_NAME}.sha256" "${BACKUP_PATH}.sha256" || true
+            echo "backup_path=${BACKUP_PATH}" >> "$GITHUB_OUTPUT"
+            echo "drill_source=remote-drill-bucket" >> "$GITHUB_OUTPUT"
+            echo "use_secret_key=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No remote drill bucket configured; generating isolated Flyway-aligned synthetic encrypted backup..."
+            DRILL_PASS="EphemeralDrillKey_$(date +%s)_$$"
+            SEED_CONTAINER="drill_seed_$$"
+            docker run -d --name "${SEED_CONTAINER}" \
+              -e MARIADB_ROOT_PASSWORD=seed_root_pass \
+              -e MARIADB_DATABASE=japanese_learning_db \
+              mariadb:10.11 \
+              --character-set-server=utf8mb4 \
+              --collation-server=utf8mb4_unicode_ci >/dev/null
+
+            for _ in {1..45}; do
+              if docker exec "${SEED_CONTAINER}" healthcheck.sh --connect >/dev/null 2>&1; then
+                break
+              fi
+              sleep 1
+            done
+
+            # Apply all Flyway migrations into isolated seed container
+            for sql_file in $(ls -1 backend/src/main/resources/db/migration/V*.sql | sort -V); do
+              docker exec -i "${SEED_CONTAINER}" mariadb --default-character-set=utf8mb4 -uroot -pseed_root_pass japanese_learning_db < "${sql_file}"
+            done
+
+            # Record Flyway schema history & representative UTF-8 data
+            docker exec -i "${SEED_CONTAINER}" mariadb --default-character-set=utf8mb4 -uroot -pseed_root_pass japanese_learning_db << 'SQL'
+CREATE TABLE IF NOT EXISTS flyway_schema_history (
+  installed_rank INT NOT NULL PRIMARY KEY,
+  version VARCHAR(50),
+  description VARCHAR(200) NOT NULL,
+  type VARCHAR(20) NOT NULL,
+  script VARCHAR(1000) NOT NULL,
+  checksum INT,
+  installed_by VARCHAR(100) NOT NULL,
+  installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  execution_time INT NOT NULL,
+  success TINYINT(1) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+INSERT INTO flyway_schema_history VALUES (1,'1','init schema','SQL','V1__init_schema.sql',123456,'drill',NOW(),10,1);
+INSERT INTO roles (name, description) VALUES ('STUDENT', 'Student role');
+INSERT INTO users (email, full_name, password_hash, status) VALUES ('drill@test.local', '山田太郎', 'hash', 'ACTIVE');
+INSERT INTO courses (teacher_id, title, slug, level, course_type, status)
+VALUES (1, '日本語初級 N5 - Khóa học thử nghiệm', 'n5-drill-course', 'N5', 'FREE', 'PUBLISHED');
+INSERT INTO course_sections (course_id, title, sort_order, status) VALUES (1, 'Chương 1: ひらがな', 1, 'PUBLISHED');
+INSERT INTO lessons (course_id, section_id, title, slug, sort_order, status, is_preview)
+VALUES (1, 1, 'Bài 1: あいうえお', 'bai-1-aiueo', 1, 'PUBLISHED', 1);
+SQL
+
+            BACKUP_PATH="/tmp/restore-drill/japanese_learning_db_${BACKUP_TIER}_$(date -u +%Y%m%d_%H%M%S).sql.gz.enc"
+            docker exec "${SEED_CONTAINER}" mariadb-dump \
+              --single-transaction --quick --default-character-set=utf8mb4 \
+              -uroot -pseed_root_pass japanese_learning_db \
+              | gzip -9 \
+              | openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt -pass "pass:${DRILL_PASS}" -out "${BACKUP_PATH}"
+            sha256sum "${BACKUP_PATH}" | awk '{print $1}' > "${BACKUP_PATH}.sha256"
+
+            docker rm -f "${SEED_CONTAINER}" >/dev/null 2>&1 || true
+
+            echo "::add-mask::${DRILL_PASS}"
+            echo "EPHEMERAL_DRILL_KEY=${DRILL_PASS}" >> "$GITHUB_ENV"
+            echo "backup_path=${BACKUP_PATH}" >> "$GITHUB_OUTPUT"
+            echo "drill_source=synthetic-flyway-dump" >> "$GITHUB_OUTPUT"
+            echo "use_secret_key=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run Isolated Encrypted Restore Verification
+        env:
+          DRILL_ISOLATED_MODE: "true"
+          BACKUP_ENCRYPTION_KEY: ${{ steps.prepare_backup.outputs.use_secret_key == 'true' && secrets.RESTORE_DRILL_ENCRYPTION_KEY || env.EPHEMERAL_DRILL_KEY }}
+          BACKUP_NOTIFICATION_WEBHOOK: ${{ secrets.RESTORE_DRILL_ALERT_WEBHOOK }}
+        run: |
+          ./scripts/backup/verify-restore.sh "${{ steps.prepare_backup.outputs.backup_path }}" --report-dir reports
+
+      - name: Append Restore Drill Report to Job Summary
+        if: always()
+        run: |
+          if [[ -f reports/restore-drill-report.md ]]; then
+            cat reports/restore-drill-report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Cleanup Temporary Backup Artifacts
+        if: always()
+        run: rm -rf /tmp/restore-drill
+
+      - name: Publish Restore Drill Reports
+        if: always()
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: mariadb-restore-drill-reports
+          path: |
+            reports/restore-drill-report.json
+            reports/restore-drill-report.md
+          retention-days: 30

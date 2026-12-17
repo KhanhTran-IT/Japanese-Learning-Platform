@@ -87,10 +87,10 @@ DROP TABLE IF EXISTS `lessons`;
 CREATE TABLE `lessons` (`id` bigint(20) NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 DROP TABLE IF EXISTS `quizzes`;
 CREATE TABLE `quizzes` (`id` bigint(20) NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-DROP TABLE IF EXISTS `quiz_questions`;
-CREATE TABLE `quiz_questions` (`id` bigint(20) NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-DROP TABLE IF EXISTS `quiz_answers`;
-CREATE TABLE `quiz_answers` (`id` bigint(20) NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+DROP TABLE IF EXISTS `questions`;
+CREATE TABLE `questions` (`id` bigint(20) NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+DROP TABLE IF EXISTS `answers`;
+CREATE TABLE `answers` (`id` bigint(20) NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 DROP TABLE IF EXISTS `orders`;
 CREATE TABLE `orders` (`id` bigint(20) NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 DROP TABLE IF EXISTS `payments`;
@@ -121,10 +121,21 @@ if [[ ! -f "${BACKUP_FILE}" || ! -f "${BACKUP_FILE}.sha256" ]]; then
 fi
 echo "  -> Encrypted artifact created: ${BACKUP_FILE} ($(stat -c%s "${BACKUP_FILE}") bytes)."
 
-# ---- Step 3: Run Isolated Restore Verification on Valid Backup ----
+# ---- Step 3: Run Isolated Restore Verification on Valid Backup (via --latest & --report-dir) ----
 echo "[Test 3/6] Running verify-restore.sh on authentic backup..."
-BACKUP_ENCRYPTION_KEY="${TEST_KEY}" "${SCRIPT_DIR}/verify-restore.sh" "${BACKUP_FILE}"
-echo "  -> Verification passed for authentic backup [OK]."
+REPORT_DIR="${TEST_TMP_DIR}/reports"
+DRILL_ISOLATED_MODE=true BACKUP_ENCRYPTION_KEY="${TEST_KEY}" \
+    "${SCRIPT_DIR}/verify-restore.sh" --latest --backup-dir "${TEST_TMP_DIR}/backups" --report-dir "${REPORT_DIR}"
+
+if [[ ! -f "${REPORT_DIR}/restore-drill-report.json" || ! -f "${REPORT_DIR}/restore-drill-report.md" ]]; then
+    echo "[FAIL] Expected restore-drill-report.json and restore-drill-report.md were not generated." >&2
+    exit 1
+fi
+if ! grep -q '"status": "PASS"' "${REPORT_DIR}/restore-drill-report.json"; then
+    echo "[FAIL] Report JSON did not record PASS status." >&2
+    exit 1
+fi
+echo "  -> Verification and report generation passed for authentic backup [OK]."
 
 # ---- Step 4: Test Tamper Detection ----
 echo "[Test 4/6] Testing Cryptographic Tamper Detection (Checksum Mismatch)..."
