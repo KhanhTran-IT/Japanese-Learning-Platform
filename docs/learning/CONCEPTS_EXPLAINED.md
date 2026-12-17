@@ -12467,3 +12467,17 @@ Khi ứng dụng chạy sau reverse proxy (Nginx/Caddy/ALB), việc lấy IP đ�
    - JWT `iat`/`exp` có độ phân giải theo **giây**. Nếu không có `jti` (`UUID.randomUUID()`), hai lần `generateRefreshToken` cho cùng một user trong cùng 1 giây sẽ tạo chuỗi JWT giống hệt nhau và đụng unique constraint `uq_refresh_tokens_token_hash`.
 3. **Infrastructure Pressure & SLA**:
    - Thu thập p50/p95/p99, throughput, error rate theo từng endpoint, kết hợp lấy mẫu HikariCP (`active`, `pending`, `timeout`, `max`) và probe Redis (`PING`) để phát hiện sớm nghẽn connection pool.
+
+
+---
+
+## 272. Automated Isolated Encrypted Restore Drills & `REQUIRES_NEW` Upsert Isolation 🟢
+
+### Khái niệm là gì?
+
+1. **Automated Isolated Encrypted Restore Drills (`restore-drill.yml` + `verify-restore.sh`)**:
+   - Diễn tập khôi phục định kỳ phải chứng minh được cả **chuỗi giải mã + khôi phục + tính toàn vẹn dữ liệu** mà tuyệt đối không chạm tới hạ tầng hay credentials production (`DRILL_ISOLATED_MODE=true` không nạp `.env.prod`).
+   - Quy trình 4 pha: xác thực SHA-256 -> giải mã AES-256-CBC PBKDF2 & kiểm tra footer `-- Dump completed` -> kiểm tra đủ 13 bảng cốt lõi -> nạp vào container MariaDB 10.11 trên network `--internal`, kiểm tra `flyway_schema_history`, row counts, `utf8mb4`, và xác nhận teardown sạch sẽ (`cleanupVerified=true`).
+2. **Tránh InnoDB Gap-Lock Deadlock khi Upsert (`REQUIRES_NEW`)**:
+   - Ở mức cô lập `REPEATABLE READ`, câu `UPDATE` không khớp dòng nào (`0 rows`) vẫn giữ **gap lock** trên index. Nếu thực hiện `INSERT` ngay sau đó trong cùng transaction, 2 luồng đồng thời sẽ chờ **insert intention lock** của nhau và gây deadlock (`Error 1213`).
+   - Tách `updateProgressAtomically` và `saveAndFlush` vào các transaction `PROPAGATION_REQUIRES_NEW` riêng biệt giúp nhả gap lock ngay sau khi `UPDATE` trả về `0`, và bắt `DataIntegrityViolationException | CannotAcquireLockException` để retry an toàn.

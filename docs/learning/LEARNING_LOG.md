@@ -9056,3 +9056,41 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Đo p50/p95/p99, throughput, error rate theo endpoint, HikariCP và Redis
 - [x] Sửa `JwtUtil` `jti` và `refresh_token` cookie name khớp backend
 - [x] CI workflow dọn `*.lastUpdated` và cấu hình SLA thresholds rõ ràng
+
+
+---
+
+### 17/12/2026 - Tự động hóa Encrypted MariaDB Restore Drills & Gia cố Runbook DR (#538)
+
+### 1. Mục tiêu
+
+- Tự động hóa diễn tập khôi phục MariaDB mã hóa định kỳ hàng tuần và thủ công (`restore-drill.yml` + `verify-restore.sh`) trên container cô lập, tuyệt đối không chạm production.
+- Kiểm tra SHA-256, giải mã, Flyway history, 13 bảng cốt lõi, row counts, `utf8mb4`, cleanup teardown, xuất báo cáo JSON/Markdown và cảnh báo lỗi qua `notify.sh`.
+- Cập nhật `docs/DATABASE_BACKUP_RECOVERY.md` với RPO, RTO, Retention và Ownership/Escalation; đồng thời xử lý deadlock `lesson_progress` dưới tải đồng thời và lỗi Maven Central 429 trên CI.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`verify-restore.sh`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/scripts/backup/verify-restore.sh) & [`restore-drill.yml`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/.github/workflows/restore-drill.yml): thêm `DRILL_ISOLATED_MODE`, `--latest --backup-dir`, `--report-dir`, kiểm tra `flyway_schema_history`, `utf8mb4`, `cleanupVerified`, và `notify.sh`.
+- [`DATABASE_BACKUP_RECOVERY.md`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/docs/DATABASE_BACKUP_RECOVERY.md): bổ sung bảng Ownership & Escalation, Retention, và lịch diễn tập tự động hàng tuần.
+- [`LearningServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_learning/service/LearningServiceImpl.java): cô lập `upsertLessonProgress` bằng `PROPAGATION_REQUIRES_NEW` tránh InnoDB gap-lock deadlock.
+- [`ci.yml`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/.github/workflows/ci.yml): cấu hình GCS Maven Central mirror tránh HTTP 429.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- `./scripts/backup/test_backup_workflow.sh`: **6/6 passed**.
+- `./scripts/ci/validate_action_pins.sh`: **26/26 pinned, 0 violations**.
+- `mvn test -Dtest=LearningServiceImplTest,LessonProgressIT,LessonProgressRepositoryTest`: **20/20 passed**.
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] `verify-restore.sh` cách ly hoàn toàn, không dùng `.env.prod` hay production credentials
+- [x] Kiểm tra Flyway, 13 bảng cốt lõi, row counts, `utf8mb4`, và teardown container/network
+- [x] Workflow `restore-drill.yml` chạy hàng tuần + `workflow_dispatch`, xuất artifact và cảnh báo lỗi
+- [x] Runbook `DATABASE_BACKUP_RECOVERY.md` đầy đủ RPO, RTO, Retention, Ownership
+- [x] Sửa deadlock `lesson_progress` và lỗi Maven Central 429 trên CI

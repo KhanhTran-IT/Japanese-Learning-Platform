@@ -3875,3 +3875,23 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 2. Cập nhật `load_test.mjs`: gửi `confirmPassword` khi đăng ký, dùng cookie `refresh_token`, publish section/lesson sang `PUBLISHED` trước khi publish course, và chặn chạy mutating/seeding lên non-local URL.
 3. Cập nhật `ci.yml`: xóa cả `*.lastUpdated` cùng `_remote.repositories` và thêm fallback retry `-U` (bỏ `-itr`) khi `package -DskipTests` gặp lỗi cache plugin descriptor.
 4. Kiểm thử: `node --test scripts/ci/test_load_test.mjs` (**2/2 PASS**) và `RefreshTokenLifecycleIT,RefreshTokenConcurrencyIT` (**5/5 PASS**).
+
+
+---
+
+### Bug #102: Unverified Restore Drill Schema Mismatch, `lesson_progress` Gap-Lock Deadlock & Maven 429 (#538)
+
+- **Ngày phát hiện:** 17/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟠 High (DR & Concurrency & CI Reliability: `verify-restore.sh` kiểm tra sai tên bảng `quiz_questions`/`quiz_answers` thay vì `questions`/`answers` và chưa có chế độ cách ly `.env.prod`; `LearningServiceImpl.upsertLessonProgress` giữ InnoDB gap lock từ `updateProgressAtomically` sang `save` gây deadlock 500 dưới tải đồng thời; và `repo.maven.apache.org` trả HTTP 429 trên runner CI)
+- **Thành phần ảnh hưởng:**
+  - [`verify-restore.sh`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/scripts/backup/verify-restore.sh), [`test_backup_workflow.sh`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/scripts/backup/test_backup_workflow.sh), [`restore-drill.yml`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/.github/workflows/restore-drill.yml)
+  - [`LearningServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_learning/service/LearningServiceImpl.java)
+  - [`ci.yml`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/.github/workflows/ci.yml)
+
+**Cách fix:**
+1. Sửa `verify-restore.sh` dùng đúng tên bảng `questions`/`answers`, thêm `DRILL_ISOLATED_MODE=true` (không nạp `.env.prod`), kiểm tra Flyway, row counts, `utf8mb4`, container teardown, xuất JSON/Markdown report và cảnh báo `notify.sh`.
+2. Tạo `.github/workflows/restore-drill.yml` chạy hàng tuần / `workflow_dispatch` trên container MariaDB cô lập, cập nhật `docs/DATABASE_BACKUP_RECOVERY.md` với RPO/RTO/Retention/Ownership.
+3. Cô lập `updateProgressAtomically` và `saveAndFlush` trong `LearningServiceImpl.upsertLessonProgress` bằng `PROPAGATION_REQUIRES_NEW` để tránh InnoDB gap-lock deadlock.
+4. Cấu hình `~/.m2/settings.xml` trỏ mirror `central` sang GCS Maven Central mirror trong `ci.yml` để tránh HTTP 429.
+5. Kiểm thử: `./scripts/backup/test_backup_workflow.sh` (**6/6 PASS**), `./scripts/ci/validate_action_pins.sh` (**26/26 PASS**), `LearningServiceImplTest,LessonProgressIT,LessonProgressRepositoryTest` (**20/20 PASS**).
