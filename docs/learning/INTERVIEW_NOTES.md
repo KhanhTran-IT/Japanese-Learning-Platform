@@ -7480,3 +7480,20 @@ Trả lời:
 Trả lời:
 - `load_test.mjs` kiểm tra hostname của `TARGET_URL`: nếu không phải `localhost`/`127.0.0.1`/`::1` và không có `PERF_ALLOW_REMOTE_SEED=true`, script từ chối chạy ngay lập tức (`exit 1`).
 - Dữ liệu test dùng email cô lập theo `runId` (`@loadtest.local`) và khóa học test riêng trên container MariaDB/Redis tạm thời của GitHub Actions.
+
+
+---
+
+## Automated Encrypted Restore Drills & InnoDB Upsert Deadlock (#538)
+
+#### Câu 1: Làm sao tổ chức diễn tập khôi phục MariaDB mã hóa tự động trên CI mà không bao giờ lộ credentials hoặc chạm vào database production?
+
+Trả lời:
+- Workflow `.github/workflows/restore-drill.yml` chạy trên GitHub-hosted runner cô lập, sử dụng secret riêng (`RESTORE_DRILL_S3_URI`, `RESTORE_DRILL_ENCRYPTION_KEY`) hoặc tự sinh bản dump mã hóa từ các migration Flyway hiện tại nếu chưa cấu hình kho ngoài.
+- `verify-restore.sh` bật `DRILL_ISOLATED_MODE=true` để bỏ qua `.env.prod`, tạo container MariaDB tạm trên Docker network `--internal` với mật khẩu tạm thời, kiểm tra Flyway/bảng/row-count/`utf8mb4`, xác nhận xóa sạch container/network rồi mới xuất báo cáo.
+
+#### Câu 2: Vì sao `upsertLessonProgress` vẫn có thể deadlock trên MariaDB dù đã bắt `DataIntegrityViolationException`?
+
+Trả lời:
+- Khi `updateProgressAtomically` và `save` chạy trong cùng một `@Transactional`, 2 transaction đồng thời cùng `UPDATE ... WHERE user_id=? AND lesson_id=?` (0 dòng) đều giữ gap lock, rồi cùng gọi `INSERT` tạo thành vòng chờ insert intention lock (InnoDB deadlock 1213 / `CannotAcquireLockException`) và đánh dấu `rollback-only` cả transaction ngoài.
+- Bọc từng bước trong `PROPAGATION_REQUIRES_NEW` giải phóng gap lock ngay sau bước `UPDATE` và cô lập lỗi cạnh tranh nếu xảy ra.
