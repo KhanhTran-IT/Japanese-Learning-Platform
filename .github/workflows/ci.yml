@@ -242,8 +242,9 @@ jobs:
         working-directory: backend
         run: |
           mvn -B -ntp -itr -Daether.connector.http.retryHandler.count=5 package -DskipTests || (
-            echo "Retrying Maven package with -U after clearing stale cache markers..."
-            find "${HOME}/.m2/repository" \( -name "_remote.repositories" -o -name "*.lastUpdated" \) -delete 2>/dev/null || true
+            echo "Retrying Maven package with -U after purging corrupted plugin/descriptor cache..."
+            find "${HOME}/.m2/repository" \( -name "_remote.repositories" -o -name "*.lastUpdated" -o -name "*.pom" -empty \) -delete 2>/dev/null || true
+            rm -rf "${HOME}/.m2/repository/org/springframework/spring-jcl" "${HOME}/.m2/repository/org/springframework/boot/spring-boot-maven-plugin"
             mvn -B -ntp -U -Daether.connector.http.retryHandler.count=5 package -DskipTests
           )
 
@@ -335,8 +336,9 @@ jobs:
         working-directory: backend
         run: |
           mvn -B -ntp -itr -Daether.connector.http.retryHandler.count=5 package -DskipTests || (
-            echo "Retrying Maven package with -U after clearing stale cache markers..."
-            find "${HOME}/.m2/repository" \( -name "_remote.repositories" -o -name "*.lastUpdated" \) -delete 2>/dev/null || true
+            echo "Retrying Maven package with -U after purging corrupted plugin/descriptor cache..."
+            find "${HOME}/.m2/repository" \( -name "_remote.repositories" -o -name "*.lastUpdated" -o -name "*.pom" -empty \) -delete 2>/dev/null || true
+            rm -rf "${HOME}/.m2/repository/org/springframework/spring-jcl" "${HOME}/.m2/repository/org/springframework/boot/spring-boot-maven-plugin"
             mvn -B -ntp -U -Daether.connector.http.retryHandler.count=5 package -DskipTests
           )
 
