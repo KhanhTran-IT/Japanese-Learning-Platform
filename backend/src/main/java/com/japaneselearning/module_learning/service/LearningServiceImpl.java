@@ -25,9 +25,14 @@ import com.japaneselearning.module_user.entity.User;
 import com.japaneselearning.module_user.repository.UserRepository;
 import com.japaneselearning.module_leaderboard.service.ScoringService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -48,6 +53,7 @@ public class LearningServiceImpl implements LearningService {
     private final CourseSectionRepository sectionRepository;
     private final ScoringService scoringService;
     private final Clock clock;
+    private final TransactionTemplate requiresNewTxTemplate;
 
     public LearningServiceImpl(
             LessonRepository lessonRepository,
@@ -59,7 +65,21 @@ public class LearningServiceImpl implements LearningService {
             ScoringService scoringService
     ) {
         this(lessonRepository, enrollmentRepository, progressRepository, userRepository,
-             resourceRepository, sectionRepository, scoringService, Clock.systemUTC());
+             resourceRepository, sectionRepository, scoringService, Clock.systemUTC(), null);
+    }
+
+    public LearningServiceImpl(
+            LessonRepository lessonRepository,
+            CourseEnrollmentRepository enrollmentRepository,
+            LessonProgressRepository progressRepository,
+            UserRepository userRepository,
+            LessonResourceRepository resourceRepository,
+            CourseSectionRepository sectionRepository,
+            ScoringService scoringService,
+            Clock clock
+    ) {
+        this(lessonRepository, enrollmentRepository, progressRepository, userRepository,
+             resourceRepository, sectionRepository, scoringService, clock, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -71,7 +91,8 @@ public class LearningServiceImpl implements LearningService {
             LessonResourceRepository resourceRepository,
             CourseSectionRepository sectionRepository,
             ScoringService scoringService,
-            Clock clock
+            Clock clock,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) PlatformTransactionManager transactionManager
     ) {
         this.lessonRepository = lessonRepository;
         this.enrollmentRepository = enrollmentRepository;
@@ -81,6 +102,13 @@ public class LearningServiceImpl implements LearningService {
         this.sectionRepository = sectionRepository;
         this.scoringService = scoringService;
         this.clock = clock != null ? clock : Clock.systemUTC();
+        if (transactionManager != null) {
+            TransactionTemplate template = new TransactionTemplate(transactionManager);
+            template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            this.requiresNewTxTemplate = template;
+        } else {
+            this.requiresNewTxTemplate = null;
+        }
     }
 
     private User getCurrentUser() {
@@ -267,27 +295,39 @@ public class LearningServiceImpl implements LearningService {
     }
 
     private void upsertLessonProgress(User user, Lesson lesson, Double watchedPercent, Boolean isCompleted, LocalDateTime completedAt) {
-        int updated = progressRepository.updateProgressAtomically(user.getId(), lesson.getId(), watchedPercent, isCompleted, completedAt);
-        
+        int updated = executeInRequiresNew(() ->
+                progressRepository.updateProgressAtomically(user.getId(), lesson.getId(), watchedPercent, isCompleted, completedAt));
+
         if (updated == 0) {
             try {
-                LessonProgress progress = LessonProgress.builder()
-                        .user(user)
-                        .lesson(lesson)
-                        .watchedPercent(watchedPercent)
-                        .isCompleted(isCompleted)
-                        .completedAt(completedAt)
-                        .build();
-                progressRepository.save(progress);
-            } catch (org.springframework.dao.DataIntegrityViolationException e) {
-                // Race condition on insert
-                progressRepository.updateProgressAtomically(user.getId(), lesson.getId(), watchedPercent, isCompleted, completedAt);
+                executeInRequiresNew(() -> {
+                    LessonProgress progress = LessonProgress.builder()
+                            .user(user)
+                            .lesson(lesson)
+                            .watchedPercent(watchedPercent)
+                            .isCompleted(isCompleted)
+                            .completedAt(completedAt)
+                            .build();
+                    progressRepository.saveAndFlush(progress);
+                    return null;
+                });
+            } catch (DataIntegrityViolationException | CannotAcquireLockException e) {
+                // Concurrent insert or transient InnoDB lock contention on first progress creation
+                executeInRequiresNew(() ->
+                        progressRepository.updateProgressAtomically(user.getId(), lesson.getId(), watchedPercent, isCompleted, completedAt));
             }
         }
-        
+
         if (Boolean.TRUE.equals(isCompleted)) {
             scoringService.addXp(user.getId(), "LESSON_COMPLETED", 100, lesson.getId(), "Hoàn thành bài học: " + lesson.getTitle());
         }
+    }
+
+    private <T> T executeInRequiresNew(java.util.function.Supplier<T> action) {
+        if (requiresNewTxTemplate != null) {
+            return requiresNewTxTemplate.execute(status -> action.get());
+        }
+        return action.get();
     }
 
     private void recalculateEnrollmentProgress(User user, Lesson lesson) {
