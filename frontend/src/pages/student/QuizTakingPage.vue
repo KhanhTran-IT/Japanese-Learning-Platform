@@ -143,6 +143,32 @@
             </button>
           </div>
           
+          <div v-else-if="q.questionType === 'MULTIPLE_CHOICE'" class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-8">
+            <button
+              v-for="(ans, i) in q.answers"
+              :key="ans.id"
+              type="button"
+              role="checkbox"
+              :aria-checked="isAnswerSelected(q.id, ans.id)"
+              @click="handleToggleMultiple(ans.id)"
+              class="p-5 rounded-2xl text-left transition-all font-medium border-2 flex items-start gap-3"
+              :class="isAnswerSelected(q.id, ans.id)
+                ? 'bg-stitch-primary/10 border-stitch-primary text-stitch-foreground shadow-sm'
+                : 'bg-white border-stitch-border text-stitch-foreground hover:border-stitch-primary/50 hover:bg-stitch-primary/5'"
+            >
+              <div class="w-6 h-6 shrink-0 rounded-md border-2 flex items-center justify-center transition-colors text-xs font-bold"
+                   :class="isAnswerSelected(q.id, ans.id) ? 'border-stitch-primary bg-stitch-primary text-white' : 'border-stitch-muted-foreground/30'">
+                <span v-if="isAnswerSelected(q.id, ans.id)">✓</span>
+              </div>
+              <div class="flex-1">
+                <span class="block text-xs text-stitch-muted-foreground mb-1 font-semibold uppercase tracking-wider">
+                  Tùy chọn {{ String.fromCharCode(65 + i) }}
+                </span>
+                <span class="text-lg md:text-xl font-stitch-sans leading-tight">{{ ans.content }}</span>
+              </div>
+            </button>
+          </div>
+
           <div v-else class="mb-8">
             <textarea
               v-model="textAnswerTemp"
@@ -216,8 +242,15 @@ const isFinished = ref(false)
 const remainingSeconds = ref(0)
 let timerInterval = null
 
-// User answers: { [questionId]: { answerId?: number, userAnswerText?: string } }
+// User answers: { [questionId]: { answerId?: number, answerIds?: number[], userAnswerText?: string } }
 const userAnswers = reactive({})
+
+const isChoiceQuestion = (type) =>
+  type === 'SINGLE_CHOICE' || type === 'TRUE_FALSE' || type === 'MULTIPLE_CHOICE'
+
+const isAnswerSelected = (questionId, answerId) =>
+  Array.isArray(userAnswers[questionId]?.answerIds) &&
+  userAnswers[questionId].answerIds.includes(answerId)
 
 const QUESTION_TYPE_LABELS = {
   SINGLE_CHOICE: 'Trắc nghiệm',
@@ -238,7 +271,14 @@ const answeredCount = computed(() => {
   if (!quiz.value) return 0
   return quiz.value.questions.filter(qItem => {
     const answer = userAnswers[qItem.id]
-    return answer && (answer.answerId || answer.userAnswerText?.trim())
+    if (!answer) return false
+    if (qItem.questionType === 'MULTIPLE_CHOICE') {
+      return Array.isArray(answer.answerIds) && answer.answerIds.length > 0
+    }
+    if (qItem.questionType === 'SINGLE_CHOICE' || qItem.questionType === 'TRUE_FALSE') {
+      return Boolean(answer.answerId)
+    }
+    return Boolean(answer.userAnswerText?.trim())
   }).length
 })
 
@@ -255,7 +295,7 @@ const formattedTime = computed(() => {
 
 // Watchers
 watch(currentQ, () => {
-  if (q.value && q.value.questionType !== 'SINGLE_CHOICE' && q.value.questionType !== 'TRUE_FALSE') {
+  if (q.value && !isChoiceQuestion(q.value.questionType)) {
     textAnswerTemp.value = userAnswers[q.value.id]?.userAnswerText || ''
   }
 })
@@ -280,6 +320,17 @@ const handleSelect = (answerId) => {
   if (q.value) {
     userAnswers[q.value.id] = { answerId }
   }
+}
+
+const handleToggleMultiple = (answerId) => {
+  if (!q.value) return
+  const currentIds = Array.isArray(userAnswers[q.value.id]?.answerIds)
+    ? userAnswers[q.value.id].answerIds
+    : []
+  const nextIds = currentIds.includes(answerId)
+    ? currentIds.filter(id => id !== answerId)
+    : [...currentIds, answerId]
+  userAnswers[q.value.id] = { answerIds: nextIds }
 }
 
 const handleTextSelect = () => {
@@ -345,7 +396,7 @@ const handleStartQuiz = async () => {
       }
       
       // Init temp text
-      if (q.value && q.value.questionType !== 'SINGLE_CHOICE' && q.value.questionType !== 'TRUE_FALSE') {
+      if (q.value && !isChoiceQuestion(q.value.questionType)) {
         textAnswerTemp.value = ''
       }
     } else {
@@ -399,14 +450,21 @@ const handleSubmitQuiz = async () => {
 
   // Build payload
   const answers = quiz.value.questions
-    .filter(qItem => userAnswers[qItem.id])
     .map(qItem => {
       const answer = userAnswers[qItem.id]
-      const payload = { questionId: qItem.id }
-      if (answer.answerId) payload.answerId = answer.answerId
-      if (answer.userAnswerText) payload.userAnswerText = answer.userAnswerText
-      return payload
+      if (!answer) return null
+      if (qItem.questionType === 'MULTIPLE_CHOICE') {
+        if (!Array.isArray(answer.answerIds) || answer.answerIds.length === 0) return null
+        return { questionId: qItem.id, answerIds: [...answer.answerIds] }
+      }
+      if (qItem.questionType === 'SINGLE_CHOICE' || qItem.questionType === 'TRUE_FALSE') {
+        if (!answer.answerId) return null
+        return { questionId: qItem.id, answerId: answer.answerId }
+      }
+      if (!answer.userAnswerText?.trim()) return null
+      return { questionId: qItem.id, userAnswerText: answer.userAnswerText }
     })
+    .filter(Boolean)
 
   try {
     const res = await QuizService.submitQuiz(quizId, {

@@ -113,4 +113,129 @@ describe('QuizTakingPage.vue', () => {
     })
     expect(mockPush).toHaveBeenCalledWith('/student/quizzes/1/result/999')
   })
+
+  it('supports MULTIPLE_CHOICE checkbox toggle, deselection, progress calculation, navigation, and answerIds payload', async () => {
+    QuizService.getQuiz.mockResolvedValue({
+      data: {
+        code: 1000,
+        result: {
+          id: 1,
+          title: 'Mixed Quiz',
+          description: 'Multi-type quiz',
+          timeLimitMinutes: 10,
+          passingScore: 70,
+          maxAttempts: 3,
+          questions: [
+            {
+              id: 201,
+              content: 'Select all vowels',
+              questionType: 'MULTIPLE_CHOICE',
+              points: 20,
+              answers: [
+                { id: 11, content: 'あ' },
+                { id: 12, content: 'か' },
+                { id: 13, content: 'い' }
+              ]
+            },
+            {
+              id: 202,
+              content: 'True or False question',
+              questionType: 'TRUE_FALSE',
+              points: 10,
+              answers: [
+                { id: 21, content: 'Đúng' },
+                { id: 22, content: 'Sai' }
+              ]
+            },
+            {
+              id: 203,
+              content: 'Fill in the blank',
+              questionType: 'FILL_BLANK',
+              points: 10,
+              answers: []
+            }
+          ]
+        }
+      }
+    })
+    QuizService.startQuiz.mockResolvedValue({
+      data: { code: 1000, result: { attemptId: 888, startedAt: new Date().toISOString() } }
+    })
+    QuizService.submitQuiz.mockResolvedValue({
+      data: { code: 1000 }
+    })
+
+    const wrapper = mount(QuizTakingPage, { global: { stubs: ['router-link'] } })
+    await flushPromises()
+
+    await wrapper.findAll('button').find(b => b.text().includes('Bắt đầu làm bài')).trigger('click')
+    await flushPromises()
+
+    // Q1: MULTIPLE_CHOICE renders checkbox options instead of textarea
+    expect(wrapper.text()).toContain('Chọn nhiều')
+    expect(wrapper.find('textarea').exists()).toBe(false)
+    const checkboxes = wrapper.findAll('button[role="checkbox"]')
+    expect(checkboxes).toHaveLength(3)
+    expect(wrapper.find('[style*="width: 0%"]').exists()).toBe(true)
+
+    // Toggle first and third options without affecting each other
+    await checkboxes[0].trigger('click')
+    expect(checkboxes[0].attributes('aria-checked')).toBe('true')
+    expect(checkboxes[0].classes()).toContain('border-stitch-primary')
+    expect(wrapper.find('[style*="width: 33%"]').exists()).toBe(true)
+
+    await checkboxes[2].trigger('click')
+    expect(checkboxes[0].attributes('aria-checked')).toBe('true')
+    expect(checkboxes[1].attributes('aria-checked')).toBe('false')
+    expect(checkboxes[2].attributes('aria-checked')).toBe('true')
+    expect(wrapper.find('[style*="width: 33%"]').exists()).toBe(true)
+
+    // Deselect both options -> progress returns to 0%
+    await checkboxes[0].trigger('click')
+    expect(checkboxes[0].attributes('aria-checked')).toBe('false')
+    expect(checkboxes[2].attributes('aria-checked')).toBe('true')
+    expect(wrapper.find('[style*="width: 33%"]').exists()).toBe(true)
+
+    await checkboxes[2].trigger('click')
+    expect(checkboxes[2].attributes('aria-checked')).toBe('false')
+    expect(wrapper.find('[style*="width: 0%"]').exists()).toBe(true)
+
+    // Re-select options 11 and 13
+    await checkboxes[0].trigger('click')
+    await checkboxes[2].trigger('click')
+    expect(wrapper.find('[style*="width: 33%"]').exists()).toBe(true)
+
+    // Navigate to Q2 (TRUE_FALSE), select option, then go Back to verify Q1 selections persist
+    await wrapper.findAll('button').find(b => b.text().includes('Câu tiếp theo')).trigger('click')
+    expect(wrapper.text()).toContain('True or False question')
+    await wrapper.findAll('button').find(b => b.text().includes('Đúng')).trigger('click')
+    expect(wrapper.find('[style*="width: 67%"]').exists()).toBe(true)
+
+    await wrapper.findAll('button').find(b => b.text().includes('Quay lại')).trigger('click')
+    const checkboxesAfterBack = wrapper.findAll('button[role="checkbox"]')
+    expect(checkboxesAfterBack[0].attributes('aria-checked')).toBe('true')
+    expect(checkboxesAfterBack[1].attributes('aria-checked')).toBe('false')
+    expect(checkboxesAfterBack[2].attributes('aria-checked')).toBe('true')
+
+    // Navigate forward to Q3 (FILL_BLANK) and fill text answer
+    await wrapper.findAll('button').find(b => b.text().includes('Câu tiếp theo')).trigger('click')
+    await wrapper.findAll('button').find(b => b.text().includes('Câu tiếp theo')).trigger('click')
+    expect(wrapper.text()).toContain('Fill in the blank')
+    await wrapper.find('textarea').setValue('nihongo')
+    expect(wrapper.find('[style*="width: 100%"]').exists()).toBe(true)
+
+    // Submit and verify serialized payload
+    await wrapper.findAll('button').find(b => b.text().includes('Nộp bài')).trigger('click')
+    await flushPromises()
+
+    expect(QuizService.submitQuiz).toHaveBeenCalledWith('1', {
+      attemptId: 888,
+      answers: [
+        { questionId: 201, answerIds: [11, 13] },
+        { questionId: 202, answerId: 21 },
+        { questionId: 203, userAnswerText: 'nihongo' }
+      ]
+    })
+    expect(mockPush).toHaveBeenCalledWith('/student/quizzes/1/result/888')
+  })
 })
