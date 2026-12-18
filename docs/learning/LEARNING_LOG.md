@@ -9094,3 +9094,37 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Workflow `restore-drill.yml` chạy hàng tuần + `workflow_dispatch`, xuất artifact và cảnh báo lỗi
 - [x] Runbook `DATABASE_BACKUP_RECOVERY.md` đầy đủ RPO, RTO, Retention, Ownership
 - [x] Sửa deadlock `lesson_progress` và lỗi Maven Central 429 trên CI
+
+
+---
+
+### 18/12/2026 - Hỗ trợ Checkbox Multi-Selection & `answerIds` cho `MULTIPLE_CHOICE` Quiz (#543)
+
+### 1. Mục tiêu
+
+- Sửa `QuizTakingPage.vue` để render giao diện checkbox chọn nhiều cho câu hỏi `MULTIPLE_CHOICE`, đồng bộ state `answerIds`, `answeredCount`, `progressPct`, điều hướng Quay lại/Tiếp theo, và serialize đúng `answerIds` khi nộp bài.
+- Giữ nguyên hành vi cho `SINGLE_CHOICE`, `TRUE_FALSE`, và `FILL_BLANK`.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`QuizTakingPage.vue`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/student/QuizTakingPage.vue): thêm `handleToggleMultiple`, `isAnswerSelected`, `isChoiceQuestion`, cập nhật `answeredCount` và `handleSubmitQuiz`.
+- [`QuizTakingPage.spec.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/student/QuizTakingPage.spec.js): test đầy đủ render checkbox, toggle, deselect, progress calculation, navigation, và payload `answerIds`.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- `npx vitest run src/pages/student/QuizTakingPage.spec.js src/services/quiz.service.spec.js`: **11/11 passed**.
+- `npm run build`: **built in 2.23s** (`0 errors`).
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Render checkbox-style options (`role="checkbox"`, `aria-checked`) cho `MULTIPLE_CHOICE`
+- [x] Toggle từng đáp án độc lập trong `userAnswers[q.id].answerIds`
+- [x] Cập nhật `answeredCount`, `progressPct`, và điều hướng Quay lại/Tiếp theo
+- [x] Serialize đúng `answerIds` / `answerId` / `userAnswerText` theo loại câu hỏi
+- [x] Vitest (11/11) và `npm run build` pass 100%

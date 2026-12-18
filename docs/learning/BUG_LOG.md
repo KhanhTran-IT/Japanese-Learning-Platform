@@ -3895,3 +3895,20 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 3. Cô lập `updateProgressAtomically` và `saveAndFlush` trong `LearningServiceImpl.upsertLessonProgress` bằng `PROPAGATION_REQUIRES_NEW` để tránh InnoDB gap-lock deadlock.
 4. Cấu hình `~/.m2/settings.xml` trỏ mirror `central` sang GCS Maven Central mirror trong `ci.yml` để tránh HTTP 429.
 5. Kiểm thử: `./scripts/backup/test_backup_workflow.sh` (**6/6 PASS**), `./scripts/ci/validate_action_pins.sh` (**26/26 PASS**), `LearningServiceImplTest,LessonProgressIT,LessonProgressRepositoryTest` (**20/20 PASS**).
+
+
+---
+
+### Bug #103: `MULTIPLE_CHOICE` Quiz Questions Rendered as Textarea & Missing `answerIds` Serialization (#543)
+
+- **Ngày phát hiện:** 18/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟠 High (Functional Bug: `QuizTakingPage.vue` chỉ kiểm tra `SINGLE_CHOICE || TRUE_FALSE` rồi rơi vào `v-else` `<textarea>`, khiến câu hỏi `MULTIPLE_CHOICE` không hiển thị các tùy chọn checkbox, `answeredCount` không nhận diện mảng `answerIds`, và `handleSubmitQuiz` không gửi `answerIds` khớp DTO `QuizSubmitAnswerReq` của backend)
+- **Thành phần ảnh hưởng:**
+  - [`QuizTakingPage.vue`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/student/QuizTakingPage.vue)
+  - [`QuizTakingPage.spec.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/student/QuizTakingPage.spec.js)
+
+**Cách fix:**
+1. Thêm nhánh `v-else-if="q.questionType === 'MULTIPLE_CHOICE'"` render các nút checkbox (`role="checkbox"`, `aria-checked`) cùng `handleToggleMultiple(answerId)` và `isAnswerSelected(questionId, answerId)` để bật/tắt từng lựa chọn trong `userAnswers[q.id].answerIds` độc lập.
+2. Cập nhật `answeredCount`, `progressPct`, watcher `currentQ` (`isChoiceQuestion`), và `handleSubmitQuiz` để gửi `answerIds` cho `MULTIPLE_CHOICE`, `answerId` cho `SINGLE_CHOICE`/`TRUE_FALSE`, và `userAnswerText` cho câu hỏi tự luận/điền từ.
+3. Bổ sung unit test trong `QuizTakingPage.spec.js` (render, toggle, deselect, progress, navigation, payload) -> **11/11 tests PASS** và `npm run build` thành công.
