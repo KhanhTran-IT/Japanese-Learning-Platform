@@ -7497,3 +7497,14 @@ Trả lời:
 Trả lời:
 - Khi `updateProgressAtomically` và `save` chạy trong cùng một `@Transactional`, 2 transaction đồng thời cùng `UPDATE ... WHERE user_id=? AND lesson_id=?` (0 dòng) đều giữ gap lock, rồi cùng gọi `INSERT` tạo thành vòng chờ insert intention lock (InnoDB deadlock 1213 / `CannotAcquireLockException`) và đánh dấu `rollback-only` cả transaction ngoài.
 - Bọc từng bước trong `PROPAGATION_REQUIRES_NEW` giải phóng gap lock ngay sau bước `UPDATE` và cô lập lỗi cạnh tranh nếu xảy ra.
+
+
+---
+
+## Frontend `MULTIPLE_CHOICE` Quiz Flow (#543)
+
+#### Câu 1: Vì sao cần tách `answerIds` cho `MULTIPLE_CHOICE` và `answerId` cho `SINGLE_CHOICE`/`TRUE_FALSE` khi serialize payload?
+
+Trả lời:
+- Backend `QuizSubmitAnswerReq` có cả `answerId` (cho lựa chọn đơn) và `List<Long> answerIds` (cho chọn nhiều), đồng thời `QuizLearningServiceImpl` kiểm tra cấu trúc: nếu `SINGLE_CHOICE`/`TRUE_FALSE` có > 1 đáp án sẽ bị từ chối.
+- Phân nhánh rõ theo `questionType` ở `handleSubmitQuiz` đảm bảo mỗi loại câu hỏi gửi đúng trường dữ liệu và bỏ qua câu chưa chọn (`answerIds.length === 0`).

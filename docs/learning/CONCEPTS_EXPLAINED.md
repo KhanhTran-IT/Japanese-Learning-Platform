@@ -12481,3 +12481,16 @@ Khi ứng dụng chạy sau reverse proxy (Nginx/Caddy/ALB), việc lấy IP đ�
 2. **Tránh InnoDB Gap-Lock Deadlock khi Upsert (`REQUIRES_NEW`)**:
    - Ở mức cô lập `REPEATABLE READ`, câu `UPDATE` không khớp dòng nào (`0 rows`) vẫn giữ **gap lock** trên index. Nếu thực hiện `INSERT` ngay sau đó trong cùng transaction, 2 luồng đồng thời sẽ chờ **insert intention lock** của nhau và gây deadlock (`Error 1213`).
    - Tách `updateProgressAtomically` và `saveAndFlush` vào các transaction `PROPAGATION_REQUIRES_NEW` riêng biệt giúp nhả gap lock ngay sau khi `UPDATE` trả về `0`, và bắt `DataIntegrityViolationException | CannotAcquireLockException` để retry an toàn.
+
+
+---
+
+## 273. Multi-Select Quiz State (`answerIds`) & Contract Alignment 🟢
+
+### Khái niệm là gì?
+
+Khi frontend hỗ trợ nhiều loại câu hỏi (`SINGLE_CHOICE`, `TRUE_FALSE`, `MULTIPLE_CHOICE`, `FILL_BLANK`), mỗi loại cần cấu trúc state và serialize payload khớp chặt với backend DTO (`QuizSubmitAnswerReq`):
+1. **Immutable Toggle trên Reactive Array (`answerIds`)**:
+   - Thay vì mutate trực tiếp mảng cũ hoặc ghi đè `answerId`, `handleToggleMultiple(answerId)` tạo mảng mới `[...currentIds, answerId]` hoặc `currentIds.filter(id => id !== answerId)` để Vue 3 reactivity cập nhật tức thì UI, `answeredCount`, và `progressPct`.
+2. **Type-Aware Progress & Serialization**:
+   - `MULTIPLE_CHOICE` chỉ được tính là đã trả lời khi `answerIds.length > 0`; nếu người dùng bỏ chọn hết, `answeredCount` giảm về đúng số câu thực tế và payload không gửi entry rỗng lên backend.
