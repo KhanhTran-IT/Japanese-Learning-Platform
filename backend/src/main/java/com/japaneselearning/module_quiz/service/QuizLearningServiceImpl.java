@@ -21,6 +21,7 @@ import com.japaneselearning.module_user.entity.User;
 import com.japaneselearning.module_user.repository.UserRepository;
 import com.japaneselearning.module_leaderboard.service.ScoringService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -29,7 +30,10 @@ import org.springframework.data.domain.Sort;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -55,6 +59,10 @@ public class QuizLearningServiceImpl implements QuizLearningService {
     private final ScoringService scoringService;
     private final ObservabilityMetrics observabilityMetrics;
     private final Clock clock;
+    private final TransactionTemplate requiresNewTxTemplate;
+    private final TransactionTemplate readOnlyTxTemplate;
+
+    private static final int MAX_ATTEMPT_ALLOCATION_RETRIES = 25;
 
     public QuizLearningServiceImpl(
             QuizRepository quizRepository,
@@ -70,7 +78,25 @@ public class QuizLearningServiceImpl implements QuizLearningService {
     ) {
         this(quizRepository, questionRepository, answerRepository, attemptRepository,
              attemptAnswerRepository, enrollmentRepository, userRepository, lessonRepository,
-             scoringService, observabilityMetrics, Clock.systemUTC());
+             scoringService, observabilityMetrics, Clock.systemUTC(), null);
+    }
+
+    public QuizLearningServiceImpl(
+            QuizRepository quizRepository,
+            QuestionRepository questionRepository,
+            AnswerRepository answerRepository,
+            QuizAttemptRepository attemptRepository,
+            QuizAttemptAnswerRepository attemptAnswerRepository,
+            CourseEnrollmentRepository enrollmentRepository,
+            UserRepository userRepository,
+            LessonRepository lessonRepository,
+            ScoringService scoringService,
+            ObservabilityMetrics observabilityMetrics,
+            Clock clock
+    ) {
+        this(quizRepository, questionRepository, answerRepository, attemptRepository,
+             attemptAnswerRepository, enrollmentRepository, userRepository, lessonRepository,
+             scoringService, observabilityMetrics, clock, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -85,7 +111,8 @@ public class QuizLearningServiceImpl implements QuizLearningService {
             LessonRepository lessonRepository,
             ScoringService scoringService,
             ObservabilityMetrics observabilityMetrics,
-            Clock clock
+            Clock clock,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) PlatformTransactionManager transactionManager
     ) {
         this.quizRepository = quizRepository;
         this.questionRepository = questionRepository;
@@ -98,6 +125,19 @@ public class QuizLearningServiceImpl implements QuizLearningService {
         this.scoringService = scoringService;
         this.observabilityMetrics = observabilityMetrics;
         this.clock = clock != null ? clock : Clock.systemUTC();
+        if (transactionManager != null) {
+            TransactionTemplate writeTemplate = new TransactionTemplate(transactionManager);
+            writeTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            this.requiresNewTxTemplate = writeTemplate;
+
+            TransactionTemplate readTemplate = new TransactionTemplate(transactionManager);
+            readTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            readTemplate.setReadOnly(true);
+            this.readOnlyTxTemplate = readTemplate;
+        } else {
+            this.requiresNewTxTemplate = null;
+            this.readOnlyTxTemplate = null;
+        }
     }
 
     // ==========================================
@@ -158,61 +198,82 @@ public class QuizLearningServiceImpl implements QuizLearningService {
     // ==========================================
 
     @Override
-    @Transactional
     public QuizAttemptStartRes startAttempt(Long quizId) {
-        Quiz quiz = getPublishedQuiz(quizId);
-        validateQuizAccess(quiz);
-        User user = getCurrentUser();
+        StartAttemptContext ctx = executeInReadOnly(() -> {
+            Quiz quiz = getPublishedQuiz(quizId);
+            validateQuizAccess(quiz);
+            User user = getCurrentUser();
+            return new StartAttemptContext(user, quiz);
+        });
 
-        // Calculate next attempt number
-        Integer maxAttemptNumber = attemptRepository.findMaxAttemptNumberByUserIdAndQuizId(user.getId(), quizId);
-        int nextAttemptNumber = (maxAttemptNumber == null ? 0 : maxAttemptNumber) + 1;
+        Quiz quiz = ctx.quiz();
+        User user = ctx.user();
+        Integer maxAttempts = quiz.getMaxAttempts();
+        boolean hasFiniteLimit = maxAttempts != null && maxAttempts > 0;
 
-        if (quiz.getMaxAttempts() != null && quiz.getMaxAttempts() > 0) {
-            if (nextAttemptNumber > quiz.getMaxAttempts()) {
-                throw new AppException(ErrorCode.QUIZ_MAX_ATTEMPTS_REACHED);
+        for (int attemptIdx = 0; attemptIdx < MAX_ATTEMPT_ALLOCATION_RETRIES; attemptIdx++) {
+            try {
+                QuizAttempt saved = executeInRequiresNew(() -> {
+                    Integer maxAttemptNumber = attemptRepository.findMaxAttemptNumberByUserIdAndQuizId(user.getId(), quizId);
+                    int nextAttemptNumber = (maxAttemptNumber == null ? 0 : maxAttemptNumber) + 1;
+
+                    if (hasFiniteLimit && nextAttemptNumber > maxAttempts) {
+                        throw new AppException(ErrorCode.QUIZ_MAX_ATTEMPTS_REACHED);
+                    }
+
+                    LocalDateTime startedAt = LocalDateTime.now(clock);
+                    LocalDateTime expiresAt = null;
+                    if (quiz.getTimeLimitMinutes() != null && quiz.getTimeLimitMinutes() > 0) {
+                        expiresAt = startedAt.plusMinutes(quiz.getTimeLimitMinutes());
+                    }
+
+                    QuizAttempt attempt = QuizAttempt.builder()
+                            .user(user)
+                            .quiz(quiz)
+                            .attemptNumber(nextAttemptNumber)
+                            .startedAt(startedAt)
+                            .expiresAt(expiresAt)
+                            .status(QuizAttemptStatus.IN_PROGRESS)
+                            .build();
+
+                    return attemptRepository.saveAndFlush(attempt);
+                });
+
+                long remainingAttempts = hasFiniteLimit ? Math.max(0L, maxAttempts - saved.getAttemptNumber()) : -1L;
+
+                return QuizAttemptStartRes.builder()
+                        .attemptId(saved.getId())
+                        .quizId(quizId)
+                        .startedAt(saved.getStartedAt())
+                        .expiresAt(saved.getExpiresAt())
+                        .status(saved.getStatus().name())
+                        .maxAttempts(maxAttempts)
+                        .remainingAttempts(remainingAttempts < 0 ? null : remainingAttempts)
+                        .build();
+            } catch (DataIntegrityViolationException | CannotAcquireLockException ex) {
+                // Another concurrent request won this attempt_number slot; retry in a fresh REQUIRES_NEW transaction
+                // so the next iteration observes the committed MAX(attemptNumber) and enforces maxAttempts accurately.
             }
         }
 
-        LocalDateTime startedAt = LocalDateTime.now(clock);
-        LocalDateTime expiresAt = null;
-        if (quiz.getTimeLimitMinutes() != null && quiz.getTimeLimitMinutes() > 0) {
-            expiresAt = startedAt.plusMinutes(quiz.getTimeLimitMinutes());
-        }
-
-        QuizAttempt attempt = QuizAttempt.builder()
-                .user(user)
-                .quiz(quiz)
-                .attemptNumber(nextAttemptNumber)
-                .startedAt(startedAt)
-                .expiresAt(expiresAt)
-                .status(QuizAttemptStatus.IN_PROGRESS)
-                .build();
-
-        QuizAttempt saved;
-        try {
-            saved = attemptRepository.saveAndFlush(attempt);
-        } catch (DataIntegrityViolationException e) {
-            // A concurrent request already created this attempt number
-            // We can treat this as reaching the max attempts or concurrency conflict
-            throw new AppException(ErrorCode.QUIZ_MAX_ATTEMPTS_REACHED);
-        }
-
-        long remainingAttempts = -1; // unlimited
-        if (quiz.getMaxAttempts() != null && quiz.getMaxAttempts() > 0) {
-            remainingAttempts = quiz.getMaxAttempts() - nextAttemptNumber;
-        }
-
-        return QuizAttemptStartRes.builder()
-                .attemptId(saved.getId())
-                .quizId(quizId)
-                .startedAt(saved.getStartedAt())
-                .expiresAt(saved.getExpiresAt())
-                .status(saved.getStatus().name())
-                .maxAttempts(quiz.getMaxAttempts())
-                .remainingAttempts(remainingAttempts < 0 ? null : remainingAttempts)
-                .build();
+        throw new AppException(ErrorCode.QUIZ_MAX_ATTEMPTS_REACHED);
     }
+
+    private <T> T executeInRequiresNew(java.util.function.Supplier<T> action) {
+        if (requiresNewTxTemplate != null) {
+            return requiresNewTxTemplate.execute(status -> action.get());
+        }
+        return action.get();
+    }
+
+    private <T> T executeInReadOnly(java.util.function.Supplier<T> action) {
+        if (readOnlyTxTemplate != null) {
+            return readOnlyTxTemplate.execute(status -> action.get());
+        }
+        return action.get();
+    }
+
+    private record StartAttemptContext(User user, Quiz quiz) {}
 
     // ==========================================
     // SUBMIT ATTEMPT
