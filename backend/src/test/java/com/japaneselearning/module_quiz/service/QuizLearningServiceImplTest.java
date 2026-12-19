@@ -701,6 +701,28 @@ class QuizLearningServiceImplTest {
     }
 
     @Test
+    @DisplayName("startAttempt: retries after duplicate key collision on unlimited quiz and allocates next attempt number")
+    void startAttempt_RetryAfterDuplicateOnUnlimitedQuiz_Succeeds() {
+        quiz.setMaxAttempts(null);
+        when(attemptRepository.findMaxAttemptNumberByUserIdAndQuizId(1L, 100L))
+                .thenReturn(0)
+                .thenReturn(1);
+        when(attemptRepository.saveAndFlush(any(QuizAttempt.class)))
+                .thenThrow(new org.springframework.dao.DataIntegrityViolationException("uk_quiz_attempts_user_quiz_number"))
+                .thenAnswer(invocation -> {
+                    QuizAttempt saved = invocation.getArgument(0);
+                    saved.setId(1002L);
+                    return saved;
+                });
+
+        QuizAttemptStartRes res = quizLearningService.startAttempt(100L);
+
+        assertThat(res.getAttemptId()).isEqualTo(1002L);
+        assertThat(res.getRemainingAttempts()).isNull();
+        verify(attemptRepository, times(2)).saveAndFlush(any(QuizAttempt.class));
+    }
+
+    @Test
     @DisplayName("submitAttempt: Past expiresAt + 30s grace period marks attempt EXPIRED and throws QUIZ_ATTEMPT_EXPIRED")
     void submitAttempt_WithExpiresAt_Expired_ThrowsQuizAttemptExpired() {
         attempt.setExpiresAt(LocalDateTime.now(clock).minusSeconds(35));
