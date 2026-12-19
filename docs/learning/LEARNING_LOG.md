@@ -9128,3 +9128,36 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Cập nhật `answeredCount`, `progressPct`, và điều hướng Quay lại/Tiếp theo
 - [x] Serialize đúng `answerIds` / `answerId` / `userAnswerText` theo loại câu hỏi
 - [x] Vitest (11/11) và `npm run build` pass 100%
+
+
+---
+
+### 19/12/2026 - Cấp phát `QuizAttempt` nguyên tử với `REQUIRES_NEW` Retry-After-Duplicate (#546)
+
+### 1. Mục tiêu
+
+- Thay thế logic `startAttempt()` đọc `MAX + 1` và map mọi `DataIntegrityViolationException` thành `QUIZ_MAX_ATTEMPTS_REACHED` bằng cơ chế cấp phát nguyên tử hỗ trợ cả quiz giới hạn và không giới hạn lượt.
+- Giữ nguyên unique constraint `uk_quiz_attempts_user_quiz_number`, đánh số tuần tự, kiểm tra `maxAttempts`, và API compatibility.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`QuizLearningServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_quiz/service/QuizLearningServiceImpl.java): tách validation sang `readOnlyTxTemplate` và thực hiện cấp phát `attemptNumber` trong `requiresNewTxTemplate` (`PROPAGATION_REQUIRES_NEW`) với retry tối đa `25` lần khi gặp `DataIntegrityViolationException | CannotAcquireLockException`.
+- [`QuizConcurrencyIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_quiz/service/QuizConcurrencyIT.java) & [`QuizLearningServiceImplTest`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_quiz/service/QuizLearningServiceImplTest.java): test concurrent finite (`2/10`), concurrent unlimited (`10/10`), genuine max-attempt rejection, và retry-after-duplicate.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- `mvn test -Dtest=QuizLearningServiceImplTest,QuizConcurrencyIT,QuizSubmissionConcurrencyIT,QuizLearningWorkflowIT,QuizTimeLimitIT`: **48/48 passed**.
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Không làm yếu unique constraint `uk_quiz_attempts_user_quiz_number`
+- [x] Quiz không giới hạn (`maxAttempts = null/0`) cấp phát đủ `1..10` dưới tải đồng thời
+- [x] Quiz giới hạn (`maxAttempts = 2`) cấp phát đúng 2 lượt và từ chối phần còn lại
+- [x] Không giữ 2 DB connection đồng thời (validation chạy `readOnly` trước vòng lặp `REQUIRES_NEW`)
+- [x] Backend quiz tests (48/48) pass 100%
