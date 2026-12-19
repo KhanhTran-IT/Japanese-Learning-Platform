@@ -3912,3 +3912,20 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 1. Thêm nhánh `v-else-if="q.questionType === 'MULTIPLE_CHOICE'"` render các nút checkbox (`role="checkbox"`, `aria-checked`) cùng `handleToggleMultiple(answerId)` và `isAnswerSelected(questionId, answerId)` để bật/tắt từng lựa chọn trong `userAnswers[q.id].answerIds` độc lập.
 2. Cập nhật `answeredCount`, `progressPct`, watcher `currentQ` (`isChoiceQuestion`), và `handleSubmitQuiz` để gửi `answerIds` cho `MULTIPLE_CHOICE`, `answerId` cho `SINGLE_CHOICE`/`TRUE_FALSE`, và `userAnswerText` cho câu hỏi tự luận/điền từ.
 3. Bổ sung unit test trong `QuizTakingPage.spec.js` (render, toggle, deselect, progress, navigation, payload) -> **11/11 tests PASS** và `npm run build` thành công.
+
+
+---
+
+### Bug #104: Non-Atomic `startAttempt` Race & False `QUIZ_MAX_ATTEMPTS_REACHED` on Unlimited Quizzes (#546)
+
+- **Ngày phát hiện:** 19/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟠 High (Concurrency: `QuizLearningServiceImpl.startAttempt` đọc `MAX(attemptNumber)` rồi `saveAndFlush` trong cùng `@Transactional` và map mọi `DataIntegrityViolationException` thành `QUIZ_MAX_ATTEMPTS_REACHED`, khiến quiz không giới hạn (`maxAttempts = null/0`) bị báo hết lượt sai khi có 2 request đồng thời, và quiz giới hạn `maxAttempts = 2` không cấp phát đủ lượt còn trống)
+- **Thành phần ảnh hưởng:**
+  - [`QuizLearningServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_quiz/service/QuizLearningServiceImpl.java)
+  - [`QuizConcurrencyIT.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_quiz/service/QuizConcurrencyIT.java), [`QuizLearningServiceImplTest.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_quiz/service/QuizLearningServiceImplTest.java)
+
+**Cách fix:**
+1. Tách bước kiểm tra `getPublishedQuiz`, `validateQuizAccess`, `getCurrentUser` vào một `readOnly` transaction ngắn trước khi vào vòng lặp cấp phát.
+2. Chạy mỗi lần đọc `findMaxAttemptNumberByUserIdAndQuizId`, kiểm tra `maxAttempts`, và `saveAndFlush` trong `PROPAGATION_REQUIRES_NEW` với vòng lặp retry tối đa `25` lần khi bắt `DataIntegrityViolationException | CannotAcquireLockException`.
+3. Giữ nguyên unique constraint `uk_quiz_attempts_user_quiz_number` và API compatibility; bổ sung tests cho concurrent finite (`2/10` thành công đúng `[1, 2]`), concurrent unlimited (`10/10` thành công `[1..10]`), và genuine max-attempt rejection -> **48/48 PASS**.

@@ -12494,3 +12494,18 @@ Khi frontend hỗ trợ nhiều loại câu hỏi (`SINGLE_CHOICE`, `TRUE_FALSE`
    - Thay vì mutate trực tiếp mảng cũ hoặc ghi đè `answerId`, `handleToggleMultiple(answerId)` tạo mảng mới `[...currentIds, answerId]` hoặc `currentIds.filter(id => id !== answerId)` để Vue 3 reactivity cập nhật tức thì UI, `answeredCount`, và `progressPct`.
 2. **Type-Aware Progress & Serialization**:
    - `MULTIPLE_CHOICE` chỉ được tính là đã trả lời khi `answerIds.length > 0`; nếu người dùng bỏ chọn hết, `answeredCount` giảm về đúng số câu thực tế và payload không gửi entry rỗng lên backend.
+
+
+---
+
+## 274. Atomic `REQUIRES_NEW` Retry-After-Duplicate Attempt Allocation 🟢
+
+### Khái niệm là gì?
+
+Khi cấp phát số thứ tự tuần tự (`attempt_number = MAX + 1`) dưới unique constraint `(user_id, quiz_id, attempt_number)`:
+1. **Không giữ outer `@Transactional` khi dùng `REQUIRES_NEW` retry**:
+   - Nếu bọc cả hàm trong `@Transactional`, mỗi thread sẽ giữ **2 DB connection** cùng lúc (1 outer + 1 inner `REQUIRES_NEW`), dễ gây cạn HikariCP pool dưới tải cao.
+   - Tách bước validation sang `readOnly` transaction ngắn rồi đóng lại trước khi vào vòng lặp `REQUIRES_NEW` giúp mỗi thread chỉ giữ tối đa **1 connection**.
+2. **Retry-After-Duplicate trên `PROPAGATION_REQUIRES_NEW`**:
+   - Khi 2 request cùng đọc `MAX = 0` và cùng chèn `attempt_number = 1`, request thua cuộc nhận `DataIntegrityViolationException` chỉ làm rollback sub-transaction đó.
+   - Vòng lặp retry mở `REQUIRES_NEW` mới, đọc `MAX = 1` đã commit, rồi cấp phát `attempt_number = 2` (nếu còn trong `maxAttempts` hoặc quiz không giới hạn) hoặc ném `QUIZ_MAX_ATTEMPTS_REACHED` chính xác.

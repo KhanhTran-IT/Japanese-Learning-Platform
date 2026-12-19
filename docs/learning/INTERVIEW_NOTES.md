@@ -7508,3 +7508,14 @@ Trả lời:
 Trả lời:
 - Backend `QuizSubmitAnswerReq` có cả `answerId` (cho lựa chọn đơn) và `List<Long> answerIds` (cho chọn nhiều), đồng thời `QuizLearningServiceImpl` kiểm tra cấu trúc: nếu `SINGLE_CHOICE`/`TRUE_FALSE` có > 1 đáp án sẽ bị từ chối.
 - Phân nhánh rõ theo `questionType` ở `handleSubmitQuiz` đảm bảo mỗi loại câu hỏi gửi đúng trường dữ liệu và bỏ qua câu chưa chọn (`answerIds.length === 0`).
+
+
+---
+
+## Atomic Quiz Attempt Allocation (#546)
+
+#### Câu 1: Vì sao không thể chỉ dùng `try { saveAndFlush(); } catch (DataIntegrityViolationException e) { retry }` trong cùng một `@Transactional`?
+
+Trả lời:
+- Trong Spring/Hibernate, khi `saveAndFlush` ném `DataIntegrityViolationException`, persistence context hiện tại bị hỏng và transaction bị đánh dấu `rollback-only`. Mọi thao tác DB tiếp theo trong cùng transaction đó sẽ thất bại khi commit.
+- Dùng `TransactionTemplate` với `PROPAGATION_REQUIRES_NEW` cho từng lần thử giúp cô lập rollback ở sub-transaction bị trùng, để lần retry sau đọc được `MAX(attemptNumber)` mới nhất trong transaction sạch.
