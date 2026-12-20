@@ -19,8 +19,8 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.temporal.IsoFields;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
 
 @Service
 public class LeaderboardServiceImpl implements LeaderboardService {
@@ -70,10 +70,27 @@ public class LeaderboardServiceImpl implements LeaderboardService {
         String periodValue = getPeriodValue(periodType);
 
         Page<UserScore> scorePage = scoreRepository.findTopByPeriod(periodType, periodValue, PageRequest.of(page, size));
-        
-        List<LeaderboardUserRes> rankings = scorePage.getContent().stream()
-                .map(us -> mapToUserRes(us, currentUser.getId(), calculateRank(page, size, scorePage.getContent().indexOf(us))))
-                .collect(Collectors.toList());
+        List<UserScore> content = scorePage.getContent();
+        List<LeaderboardUserRes> rankings = new ArrayList<>(content.size());
+
+        if (!content.isEmpty()) {
+            long offset = (long) page * size;
+            long currentRank = page == 0
+                    ? 1L
+                    : scoreRepository.countPublicUsersWithHigherXp(periodType, periodValue, content.get(0).getTotalXp()) + 1L;
+            Integer previousXp = content.get(0).getTotalXp();
+            rankings.add(mapToUserRes(content.get(0), currentUser.getId(), currentRank));
+
+            for (int i = 1; i < content.size(); i++) {
+                UserScore us = content.get(i);
+                Integer xp = us.getTotalXp();
+                if (xp == null ? previousXp != null : !xp.equals(previousXp)) {
+                    currentRank = offset + i + 1L;
+                    previousXp = xp;
+                }
+                rankings.add(mapToUserRes(us, currentUser.getId(), currentRank));
+            }
+        }
 
         // Get current user's rank
         LeaderboardUserRes myRanking = null;
@@ -101,10 +118,6 @@ public class LeaderboardServiceImpl implements LeaderboardService {
             return now.getYear() + "-" + String.format("%02d", now.getMonthValue());
         }
         return "ALL";
-    }
-
-    private Long calculateRank(int page, int size, int index) {
-        return (long) page * size + index + 1;
     }
 
     private LeaderboardUserRes mapToUserRes(UserScore us, Long currentUserId, Long rank) {

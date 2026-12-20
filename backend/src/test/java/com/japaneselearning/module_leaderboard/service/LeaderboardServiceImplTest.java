@@ -250,4 +250,52 @@ class LeaderboardServiceImplTest {
                 .isInstanceOf(AppException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.VALIDATION_ERROR);
     }
+
+    @Test
+    void getLeaderboard_EqualXpUsers_AppliesCompetitionRankingAndBadges() {
+        when(userRepository.findByEmail("test@example.com")).thenReturn(Optional.of(testUser));
+
+        UserScore score1 = UserScore.builder().user(otherUser1).totalXp(300).build();
+        UserScore score2 = UserScore.builder().user(testUser).totalXp(300).build();
+        UserScore score3 = UserScore.builder().user(otherUser2).totalXp(100).build();
+
+        when(scoreRepository.findTopByPeriod(eq("ALL_TIME"), eq("ALL"), any(PageRequest.class)))
+                .thenReturn(new PageImpl<>(List.of(score1, score2, score3)));
+        when(scoreRepository.getRankByUserIdAndPeriod(eq(1L), eq("ALL_TIME"), eq("ALL")))
+                .thenReturn(1L);
+        when(scoreRepository.findByUserIdAndPeriodTypeAndPeriodValue(eq(1L), eq("ALL_TIME"), eq("ALL")))
+                .thenReturn(Optional.of(score2));
+
+        LeaderboardRes result = leaderboardService.getLeaderboard("ALL_TIME", 0, 50);
+
+        assertThat(result.getRankings()).extracting(LeaderboardUserRes::getRank)
+                .containsExactly(1L, 1L, 3L);
+        assertThat(result.getRankings()).extracting(LeaderboardUserRes::getBadge)
+                .containsExactly("🥇", "🥇", "🥉");
+        assertThat(result.getCurrentUserRanking().getRank()).isEqualTo(1L);
+        verify(scoreRepository, never()).countPublicUsersWithHigherXp(any(), any(), any());
+    }
+
+    @Test
+    void getLeaderboard_SecondPageStartingWithTie_UsesHigherXpCountForFirstRow() {
+        when(userRepository.findByEmail("test@example.com")).thenReturn(Optional.of(testUser));
+
+        UserScore score3 = UserScore.builder().user(otherUser2).totalXp(300).build();
+        UserScore score4 = UserScore.builder().user(testUser).totalXp(200).build();
+
+        when(scoreRepository.findTopByPeriod(eq("ALL_TIME"), eq("ALL"), eq(PageRequest.of(1, 2))))
+                .thenReturn(new PageImpl<>(List.of(score3, score4)));
+        when(scoreRepository.countPublicUsersWithHigherXp("ALL_TIME", "ALL", 300))
+                .thenReturn(0L);
+        when(scoreRepository.getRankByUserIdAndPeriod(eq(1L), eq("ALL_TIME"), eq("ALL")))
+                .thenReturn(4L);
+        when(scoreRepository.findByUserIdAndPeriodTypeAndPeriodValue(eq(1L), eq("ALL_TIME"), eq("ALL")))
+                .thenReturn(Optional.of(score4));
+
+        LeaderboardRes result = leaderboardService.getLeaderboard("ALL_TIME", 1, 2);
+
+        assertThat(result.getRankings()).extracting(LeaderboardUserRes::getRank)
+                .containsExactly(1L, 4L);
+        assertThat(result.getCurrentUserRanking().getRank()).isEqualTo(4L);
+    }
 }

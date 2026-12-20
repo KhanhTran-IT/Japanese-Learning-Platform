@@ -32,4 +32,11 @@ public interface UserScoreRepository extends JpaRepository<UserScore, Long> {
 
     @Query("SELECT COUNT(us) + 1 FROM UserScore us JOIN us.user u WHERE us.periodType = :periodType AND us.periodValue = :periodValue AND u.isPrivateLeaderboard = false AND us.totalXp > (SELECT us2.totalXp FROM UserScore us2 WHERE us2.user.id = :userId AND us2.periodType = :periodType AND us2.periodValue = :periodValue)")
     Long getRankByUserIdAndPeriod(@Param("userId") Long userId, @Param("periodType") String periodType, @Param("periodValue") String periodValue);
+
+    /**
+     * Counts public leaderboard entries in the given period with totalXp strictly greater than {@code xp}.
+     * Used to compute exact competition rank (1 + higherCount) for the first row of paginated pages.
+     */
+    @Query("SELECT COUNT(us) FROM UserScore us JOIN us.user u WHERE us.periodType = :periodType AND us.periodValue = :periodValue AND u.isPrivateLeaderboard = false AND us.totalXp > :xp")
+    long countPublicUsersWithHigherXp(@Param("periodType") String periodType, @Param("periodValue") String periodValue, @Param("xp") Integer xp);
 }
