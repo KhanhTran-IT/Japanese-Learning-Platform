@@ -7519,3 +7519,15 @@ Trả lời:
 Trả lời:
 - Trong Spring/Hibernate, khi `saveAndFlush` ném `DataIntegrityViolationException`, persistence context hiện tại bị hỏng và transaction bị đánh dấu `rollback-only`. Mọi thao tác DB tiếp theo trong cùng transaction đó sẽ thất bại khi commit.
 - Dùng `TransactionTemplate` với `PROPAGATION_REQUIRES_NEW` cho từng lần thử giúp cô lập rollback ở sub-transaction bị trùng, để lần retry sau đọc được `MAX(attemptNumber)` mới nhất trong transaction sạch.
+
+
+---
+
+## Consistent Leaderboard Competition Ranking (#549)
+
+#### Câu 1: Làm sao tính đúng Standard Competition Ranking (`1, 1, 3`) cho trang `page > 0` mà không phải tải toàn bộ bảng hoặc chạy N+1 query?
+
+Trả lời:
+- Vì danh sách đã được sắp xếp `ORDER BY totalXp DESC, id ASC`, chỉ có **phần tử đầu tiên của trang** (`i = 0`) mới có khả năng bị ảnh hưởng bởi nhóm đồng điểm từ trang trước.
+- Ta chỉ cần gọi 1 query `COUNT(us)` đếm số user public có `totalXp > content.get(0).getTotalXp()` để xác định `currentRank` cho phần tử đầu trang (`page == 0` thì mặc định là `1` không cần query).
+- Các phần tử còn lại trên trang chỉ cần so sánh `xp` với `previousXp`: bằng nhau thì giữ `currentRank`, nhỏ hơn thì gán `offset + i + 1`.

@@ -9161,3 +9161,36 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Quiz giới hạn (`maxAttempts = 2`) cấp phát đúng 2 lượt và từ chối phần còn lại
 - [x] Không giữ 2 DB connection đồng thời (validation chạy `readOnly` trước vòng lặp `REQUIRES_NEW`)
 - [x] Backend quiz tests (48/48) pass 100%
+
+
+---
+
+### 20/12/2026 - Chuẩn hóa Standard Competition Ranking cho Leaderboard (#549)
+
+### 1. Mục tiêu
+
+- Đồng nhất chính sách xếp hạng **Standard Competition Ranking (`1, 1, 3, ...`)** giữa danh sách phân trang `rankings` và `currentUserRanking` trong `LeaderboardServiceImpl`.
+- Giữ nguyên thứ tự xác định (`totalXp DESC, id ASC`), loại trừ `isPrivateLeaderboard = true`, và không phát sinh N+1 query.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`UserScoreRepository`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_leaderboard/repository/UserScoreRepository.java): thêm `countPublicUsersWithHigherXp(periodType, periodValue, xp)`.
+- [`LeaderboardServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_leaderboard/service/LeaderboardServiceImpl.java): tính hạng competition cho `i = 0` và lan truyền theo `previousXp` / `offset + i + 1` trên toàn trang.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- `mvn test -Dtest=LeaderboardServiceImplTest,LeaderboardPaginationAndDeterministicIT`: **14/14 passed** (10 unit tests + 4 integration tests).
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] `rankings` và `currentUserRanking` cùng dùng Standard Competition Ranking (`1, 1, 3, ...`)
+- [x] Ổn định qua ranh giới phân trang (`1, 1 | 1, 4 | 4, 6`)
+- [x] Không phát sinh N+1 query (tối đa 1 query đếm cho `page > 0`)
+- [x] Loại trừ `isPrivateLeaderboard = true` khỏi tính hạng
+- [x] Unit + Integration tests (14/14) pass 100%
