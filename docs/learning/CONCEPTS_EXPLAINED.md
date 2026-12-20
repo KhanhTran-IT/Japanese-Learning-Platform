@@ -12509,3 +12509,18 @@ Khi cấp phát số thứ tự tuần tự (`attempt_number = MAX + 1`) dưới
 2. **Retry-After-Duplicate trên `PROPAGATION_REQUIRES_NEW`**:
    - Khi 2 request cùng đọc `MAX = 0` và cùng chèn `attempt_number = 1`, request thua cuộc nhận `DataIntegrityViolationException` chỉ làm rollback sub-transaction đó.
    - Vòng lặp retry mở `REQUIRES_NEW` mới, đọc `MAX = 1` đã commit, rồi cấp phát `attempt_number = 2` (nếu còn trong `maxAttempts` hoặc quiz không giới hạn) hoặc ném `QUIZ_MAX_ATTEMPTS_REACHED` chính xác.
+
+
+---
+
+## 275. Standard Competition Ranking (`1, 1, 3`) Across Paginated Leaderboards 🟢
+
+### Khái niệm là gì?
+
+Khi bảng xếp hạng hỗ trợ phân trang (`ORDER BY totalXp DESC, id ASC`) và có nhiều người đồng điểm (`tie`):
+1. **Standard Competition Ranking (`1, 1, 3, ...`)**:
+   - Những người có cùng `totalXp` nhận **cùng một hạng** (`1 + số người public có totalXp lớn hơn hẳn`). Người có điểm thấp hơn tiếp theo nhảy hạng bằng `offset + index + 1`.
+2. **Tính hạng chính xác qua ranh giới trang không cần N+1 query**:
+   - Trên `page == 0`, phần tử đầu tiên luôn có hạng `1`.
+   - Trên `page > 0`, chỉ cần **1 query scalar duy nhất** `countPublicUsersWithHigherXp` cho phần tử đầu trang (`i = 0`) để biết có bao nhiêu người đứng trên nó (vì nhóm đồng điểm có thể kéo dài từ trang trước).
+   - Từ `i = 1` trở đi trong cùng trang: nếu `xp == previousXp` thì giữ nguyên `currentRank`; nếu `xp < previousXp` thì không thể có ai ở trang trước bằng `xp`, nên `currentRank = offset + i + 1`.

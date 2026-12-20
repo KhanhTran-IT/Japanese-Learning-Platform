@@ -3929,3 +3929,21 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 1. Tách bước kiểm tra `getPublishedQuiz`, `validateQuizAccess`, `getCurrentUser` vào một `readOnly` transaction ngắn trước khi vào vòng lặp cấp phát.
 2. Chạy mỗi lần đọc `findMaxAttemptNumberByUserIdAndQuizId`, kiểm tra `maxAttempts`, và `saveAndFlush` trong `PROPAGATION_REQUIRES_NEW` với vòng lặp retry tối đa `25` lần khi bắt `DataIntegrityViolationException | CannotAcquireLockException`.
 3. Giữ nguyên unique constraint `uk_quiz_attempts_user_quiz_number` và API compatibility; bổ sung tests cho concurrent finite (`2/10` thành công đúng `[1, 2]`), concurrent unlimited (`10/10` thành công `[1..10]`), và genuine max-attempt rejection -> **48/48 PASS**.
+
+
+---
+
+### Bug #105: Inconsistent Ordinal vs Competition Ranking on Leaderboard Pagination (#549)
+
+- **Ngày phát hiện:** 20/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟡 Medium (Logic Consistency: `LeaderboardServiceImpl.getLeaderboard` tính `rank` trong danh sách phân trang theo vị trí `page * size + index + 1` (ordinal: `1, 2, 3`), trong khi `UserScoreRepository.getRankByUserIdAndPeriod` tính `currentUserRanking` theo Standard Competition Ranking `COUNT(totalXp > myXp) + 1` (`1, 1, 3`), khiến người đồng điểm thấy hạng khác nhau giữa bảng xếp hạng và thẻ hạng của mình)
+- **Thành phần ảnh hưởng:**
+  - [`LeaderboardServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_leaderboard/service/LeaderboardServiceImpl.java)
+  - [`UserScoreRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_leaderboard/repository/UserScoreRepository.java)
+  - [`LeaderboardServiceImplTest.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_leaderboard/service/LeaderboardServiceImplTest.java), [`LeaderboardPaginationAndDeterministicIT.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_leaderboard/service/LeaderboardPaginationAndDeterministicIT.java)
+
+**Cách fix:**
+1. Thêm `UserScoreRepository.countPublicUsersWithHigherXp(periodType, periodValue, xp)` để lấy chính xác số user public có `totalXp > xp` cho phần tử đầu trang khi `page > 0` (0 query phụ trên `page == 0`, tối đa 1 query trên `page > 0`, không N+1).
+2. Cập nhật `LeaderboardServiceImpl.getLeaderboard` áp dụng **Standard Competition Ranking (`1, 1, 3, ...`)** cho mọi dòng trong trang và đồng nhất với `currentUserRanking`, vẫn giữ nguyên `ORDER BY totalXp DESC, id ASC` và loại trừ `isPrivateLeaderboard = true`.
+3. Bổ sung unit tests và integration tests cho đồng điểm hạng nhất, đồng điểm qua ranh giới trang (`1, 1 | 1, 4 | 4, 6`), và `currentUserRanking` -> **14/14 PASS**.
