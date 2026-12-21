@@ -55,7 +55,7 @@
       <h2 class="font-stitch-serif font-bold text-xl text-red-800 mb-2">Không thể tải danh sách đơn hàng</h2>
       <p class="text-sm text-red-700 max-w-md mx-auto mb-6">{{ errorMsg }}</p>
       <button
-        @click="fetchOrders"
+        @click="fetchOrders()"
         class="px-6 py-2.5 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-xl transition-all shadow-sm active:scale-95"
       >
         Thử lại
@@ -237,8 +237,40 @@
           </div>
 
         </div>
-
       </div>
+
+      <!-- Pagination Controls -->
+      <div
+        v-if="totalPages > 1"
+        data-testid="order-history-pagination"
+        class="flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t border-stitch-border"
+      >
+        <p class="text-xs sm:text-sm text-stitch-muted-foreground">
+          Trang <span class="font-semibold text-stitch-foreground">{{ currentPage + 1 }}</span> / {{ totalPages }}
+          <span v-if="totalElements > 0"> ({{ totalElements }} đơn hàng)</span>
+        </p>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            data-testid="order-history-prev-btn"
+            :disabled="currentPage <= 0 || isLoading"
+            @click="goToPage(currentPage - 1)"
+            class="px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl border border-stitch-border bg-stitch-card text-stitch-foreground hover:bg-stitch-muted disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+          >
+            &larr; Trang trước
+          </button>
+          <button
+            type="button"
+            data-testid="order-history-next-btn"
+            :disabled="currentPage >= totalPages - 1 || isLoading"
+            @click="goToPage(currentPage + 1)"
+            class="px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl border border-stitch-border bg-stitch-card text-stitch-foreground hover:bg-stitch-muted disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+          >
+            Trang sau &rarr;
+          </button>
+        </div>
+      </div>
+
     </div>
 
   </div>
@@ -253,22 +285,33 @@ import { getApiErrorMessage } from '@/utils/api-error'
 
 const router = useRouter()
 
+const PAGE_SIZE = 10
+
 const orders = ref([])
 const isLoading = ref(true)
 const errorMsg = ref('')
 const activeFilter = ref('ALL')
 const copiedCode = ref(null)
+const currentPage = ref(0)
+const totalPages = ref(1)
+const totalElements = ref(0)
 
-const fetchOrders = async () => {
+const fetchOrders = async (page = currentPage.value) => {
   isLoading.value = true
   errorMsg.value = ''
 
   try {
-    const res = await OrderService.getMyOrders()
+    const res = await OrderService.getMyOrders({ page, size: PAGE_SIZE })
     if (res.data && res.data.code === 1000) {
-      orders.value = res.data.result || []
+      const result = res.data.result || []
+      orders.value = result
+      currentPage.value = typeof result.currentPage === 'number' ? result.currentPage : page
+      totalPages.value = typeof result.totalPages === 'number' ? Math.max(1, result.totalPages) : 1
+      totalElements.value = typeof result.totalElements === 'number' ? result.totalElements : result.length
     } else {
       orders.value = []
+      totalPages.value = 1
+      totalElements.value = 0
     }
   } catch (err) {
     console.error('Fetch orders error:', err)
@@ -276,6 +319,12 @@ const fetchOrders = async () => {
   } finally {
     isLoading.value = false
   }
+}
+
+const goToPage = (page) => {
+  if (page < 0 || page >= totalPages.value || page === currentPage.value) return
+  activeFilter.value = 'ALL'
+  fetchOrders(page)
 }
 
 // Filter Tabs Configuration
@@ -315,7 +364,7 @@ const goToLearningFlow = async (order) => {
 
   if (targetCourseId) {
     try {
-      const myCoursesRes = await StudentService.getMyCourses()
+      const myCoursesRes = await StudentService.getMyCourses({ page: 0, size: 50 })
       if (myCoursesRes.data && myCoursesRes.data.code === 1000) {
         const enrolled = myCoursesRes.data.result?.find(c => c.courseId === targetCourseId)
         if (enrolled?.lastLessonId) {

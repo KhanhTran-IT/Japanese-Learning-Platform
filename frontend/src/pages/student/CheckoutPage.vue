@@ -467,7 +467,7 @@ const goToLearningFlow = async () => {
 
   if (targetCourseId) {
     try {
-      const myCoursesRes = await StudentService.getMyCourses()
+      const myCoursesRes = await StudentService.getMyCourses({ page: 0, size: 50 })
       if (myCoursesRes.data && myCoursesRes.data.code === 1000) {
         const enrolled = myCoursesRes.data.result?.find(c => c.courseId === targetCourseId)
         if (enrolled?.lastLessonId) {

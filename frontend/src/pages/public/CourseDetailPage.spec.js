@@ -25,7 +25,8 @@ vi.mock('@/services/order.service', () => ({
   OrderService: {
     createOrder: vi.fn(),
     getMyOrders: vi.fn(),
-    getOrderById: vi.fn()
+    getOrderById: vi.fn(),
+    getPendingOrderByCourseId: vi.fn()
   }
 }))
 
@@ -186,7 +187,7 @@ describe('CourseDetailPage.vue', () => {
     const { OrderService } = await import('@/services/order.service')
     CourseService.getCourseBySlug.mockResolvedValue({ data: { code: 1000, result: courseData } })
     StudentService.getMyCourses.mockResolvedValue({ data: { code: 1000, result: [] } })
-    OrderService.getMyOrders.mockResolvedValue({ data: { code: 1000, result: [] } })
+    OrderService.getPendingOrderByCourseId.mockResolvedValue({ data: { code: 1000, result: null } })
     OrderService.createOrder.mockResolvedValue({ data: { code: 1000, result: { id: 202, orderCode: 'ORD-202' } } })
 
     const pushSpy = vi.spyOn(router, 'push')
@@ -217,18 +218,16 @@ describe('CourseDetailPage.vue', () => {
     const { OrderService } = await import('@/services/order.service')
     CourseService.getCourseBySlug.mockResolvedValue({ data: { code: 1000, result: courseData } })
     StudentService.getMyCourses.mockResolvedValue({ data: { code: 1000, result: [] } })
-    OrderService.getMyOrders
-      .mockResolvedValueOnce({ data: { code: 1000, result: [] } }) // initial check returns empty
+    OrderService.getPendingOrderByCourseId
+      .mockResolvedValueOnce({ data: { code: 1000, result: null } }) // initial check returns null
       .mockResolvedValueOnce({
         data: {
           code: 1000,
-          result: [
-            {
-              id: 303,
-              status: 'PENDING',
-              items: [{ courseId: 3, courseTitle: 'Paid N2 Course' }]
-            }
-          ]
+          result: {
+            id: 303,
+            status: 'PENDING',
+            items: [{ courseId: 3, courseTitle: 'Paid N2 Course' }]
+          }
         }
       }) // on 5004 recovery
     OrderService.createOrder.mockRejectedValue({
@@ -248,7 +247,8 @@ describe('CourseDetailPage.vue', () => {
     await buyBtn.trigger('click')
     await flushPromises()
 
-    expect(OrderService.getMyOrders).toHaveBeenCalled()
+    expect(OrderService.getPendingOrderByCourseId).toHaveBeenCalledWith(3)
+    expect(OrderService.getMyOrders).not.toHaveBeenCalled()
     expect(pushSpy).toHaveBeenCalledWith('/checkout/303')
   })
 
@@ -263,16 +263,14 @@ describe('CourseDetailPage.vue', () => {
     const { OrderService } = await import('@/services/order.service')
     CourseService.getCourseBySlug.mockResolvedValue({ data: { code: 1000, result: courseData } })
     StudentService.getMyCourses.mockResolvedValue({ data: { code: 1000, result: [] } })
-    OrderService.getMyOrders.mockResolvedValue({
+    OrderService.getPendingOrderByCourseId.mockResolvedValue({
       data: {
         code: 1000,
-        result: [
-          {
-            id: 404,
-            status: 'PENDING',
-            items: [{ courseId: 4, courseTitle: 'Paid N1 Master' }]
-          }
-        ]
+        result: {
+          id: 404,
+          status: 'PENDING',
+          items: [{ courseId: 4, courseTitle: 'Paid N1 Master' }]
+        }
       }
     })
 

@@ -100,4 +100,15 @@ describe('OrderService', () => {
     expect(api.get).toHaveBeenCalledWith('/v1/orders/101')
     expect(res).toEqual(mockResponse)
   })
+
+  it('getPendingOrderByCourseId sends GET to /v1/orders/me/pending with courseId param', async () => {
+    const mockResponse = { data: { code: 1000, result: { id: 501, status: 'PENDING' } } }
+    api.get.mockResolvedValue(mockResponse)
+
+    const res = await OrderService.getPendingOrderByCourseId(42)
+
+    expect(api.get).toHaveBeenCalledTimes(1)
+    expect(api.get).toHaveBeenCalledWith('/v1/orders/me/pending', { params: { courseId: 42 } })
+    expect(res).toEqual(mockResponse)
+  })
 })

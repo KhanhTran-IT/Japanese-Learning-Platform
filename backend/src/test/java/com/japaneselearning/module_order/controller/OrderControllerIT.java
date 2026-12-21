@@ -324,4 +324,51 @@ class OrderControllerIT {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(ErrorCode.ORDER_ACCESS_DENIED.getCode()));
     }
+
+    @Test
+    @DisplayName("GET /api/v1/orders/me/pending: Chưa đăng nhập trả về 401")
+    void getPendingOrderByCourseId_Unauthenticated_ReturnsUnauthorized() throws Exception {
+        mockMvc.perform(get("/api/v1/orders/me/pending").param("courseId", "1"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @WithMockUser(username = "teacher@example.com", roles = "TEACHER")
+    @DisplayName("GET /api/v1/orders/me/pending: Non-student trả về 403 Forbidden")
+    void getPendingOrderByCourseId_NonStudent_ReturnsForbidden() throws Exception {
+        mockMvc.perform(get("/api/v1/orders/me/pending").param("courseId", "1"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @WithMockUser(username = "student@example.com", roles = "STUDENT")
+    @DisplayName("GET /api/v1/orders/me/pending: Trả về pending order nếu có")
+    void getPendingOrderByCourseId_Student_Found() throws Exception {
+        OrderRes pendingRes = OrderRes.builder()
+                .id(42L)
+                .orderCode("ORD-PENDING-42")
+                .status(OrderStatus.PENDING)
+                .finalAmount(new BigDecimal("350000.00"))
+                .build();
+
+        when(orderService.getPendingOrderByCourseId(10L)).thenReturn(pendingRes);
+
+        mockMvc.perform(get("/api/v1/orders/me/pending").param("courseId", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(1000))
+                .andExpect(jsonPath("$.result.id").value(42))
+                .andExpect(jsonPath("$.result.status").value("PENDING"));
+    }
+
+    @Test
+    @WithMockUser(username = "student@example.com", roles = "STUDENT")
+    @DisplayName("GET /api/v1/orders/me/pending: Trả về result null nếu không có pending order")
+    void getPendingOrderByCourseId_Student_NotFound_ReturnsNullResult() throws Exception {
+        when(orderService.getPendingOrderByCourseId(10L)).thenReturn(null);
+
+        mockMvc.perform(get("/api/v1/orders/me/pending").param("courseId", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(1000))
+                .andExpect(jsonPath("$.result").doesNotExist());
+    }
 }

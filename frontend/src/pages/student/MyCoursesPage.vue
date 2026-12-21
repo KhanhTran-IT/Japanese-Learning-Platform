@@ -47,7 +47,7 @@
     <div v-else-if="errorMsg" class="flex flex-col items-center justify-center py-20 text-red-500 text-center bg-red-50 rounded-2xl border border-red-100">
       <span class="material-symbols-outlined text-5xl mb-4">error</span>
       <p class="font-medium mb-6">{{ errorMsg }}</p>
-      <button @click="fetchMyCourses" class="bg-red-500 text-white px-6 py-2.5 rounded-xl font-medium hover:bg-red-600 transition-colors">Thử lại</button>
+      <button @click="fetchMyCourses()" class="bg-red-500 text-white px-6 py-2.5 rounded-xl font-medium hover:bg-red-600 transition-colors">Thử lại</button>
     </div>
 
     <!-- Main Content -->
@@ -65,24 +65,58 @@
       </div>
 
       <!-- Courses Grid -->
-      <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-        <MyCourseCard
-          v-for="course in courses"
-          :key="course.courseId"
-          :course="course"
-          @continue="handleContinue"
-        />
-        
-        <!-- Placeholder Card to add more -->
-        <router-link 
-          to="/courses"
-          class="bg-stitch-card rounded-2xl border-2 border-dashed border-stitch-border flex flex-col items-center justify-center p-8 cursor-pointer hover:border-stitch-primary/50 hover:bg-stitch-primary/5 transition-all group min-h-[300px]"
+      <div v-else class="space-y-8">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+          <MyCourseCard
+            v-for="course in courses"
+            :key="course.courseId"
+            :course="course"
+            @continue="handleContinue"
+          />
+          
+          <!-- Placeholder Card to add more -->
+          <router-link 
+            to="/courses"
+            class="bg-stitch-card rounded-2xl border-2 border-dashed border-stitch-border flex flex-col items-center justify-center p-8 cursor-pointer hover:border-stitch-primary/50 hover:bg-stitch-primary/5 transition-all group min-h-[300px]"
+          >
+            <div class="w-14 h-14 bg-stitch-muted rounded-full flex items-center justify-center text-stitch-muted-foreground group-hover:bg-stitch-primary/10 group-hover:text-stitch-primary transition-colors mb-4">
+              <span class="material-symbols-outlined text-2xl">add</span>
+            </div>
+            <div class="font-semibold text-stitch-foreground group-hover:text-stitch-primary transition-colors">Thêm khóa học mới</div>
+          </router-link>
+        </div>
+
+        <!-- Pagination Controls -->
+        <div
+          v-if="totalPages > 1"
+          data-testid="my-courses-pagination"
+          class="flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t border-stitch-border"
         >
-          <div class="w-14 h-14 bg-stitch-muted rounded-full flex items-center justify-center text-stitch-muted-foreground group-hover:bg-stitch-primary/10 group-hover:text-stitch-primary transition-colors mb-4">
-            <span class="material-symbols-outlined text-2xl">add</span>
+          <p class="text-xs sm:text-sm text-stitch-muted-foreground">
+            Trang <span class="font-semibold text-stitch-foreground">{{ currentPage + 1 }}</span> / {{ totalPages }}
+            <span v-if="totalElements > 0"> ({{ totalElements }} khóa học)</span>
+          </p>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="my-courses-prev-btn"
+              :disabled="currentPage <= 0 || isLoading"
+              @click="goToPage(currentPage - 1)"
+              class="px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl border border-stitch-border bg-stitch-card text-stitch-foreground hover:bg-stitch-muted disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+            >
+              &larr; Trang trước
+            </button>
+            <button
+              type="button"
+              data-testid="my-courses-next-btn"
+              :disabled="currentPage >= totalPages - 1 || isLoading"
+              @click="goToPage(currentPage + 1)"
+              class="px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl border border-stitch-border bg-stitch-card text-stitch-foreground hover:bg-stitch-muted disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+            >
+              Trang sau &rarr;
+            </button>
           </div>
-          <div class="font-semibold text-stitch-foreground group-hover:text-stitch-primary transition-colors">Thêm khóa học mới</div>
-        </router-link>
+        </div>
       </div>
     </template>
   </div>
@@ -97,23 +131,32 @@ import MyCourseCard from '@/components/student/MyCourseCard.vue'
 
 const router = useRouter()
 
+const PAGE_SIZE = 12
+
 const isLoading = ref(true)
 const errorMsg = ref('')
 const courses = ref([])
 const pendingOrders = ref([])
+const currentPage = ref(0)
+const totalPages = ref(1)
+const totalElements = ref(0)
 
-const fetchMyCourses = async () => {
+const fetchMyCourses = async (page = currentPage.value) => {
   isLoading.value = true
   errorMsg.value = ''
 
   try {
     const [coursesRes, ordersRes] = await Promise.all([
-      StudentService.getMyCourses(),
-      OrderService.getMyOrders().catch(() => ({ data: { code: 1000, result: [] } }))
+      StudentService.getMyCourses({ page, size: PAGE_SIZE }),
+      OrderService.getMyOrders({ page: 0, size: 5 }).catch(() => ({ data: { code: 1000, result: [] } }))
     ])
 
     if (coursesRes.data && coursesRes.data.code === 1000) {
-      courses.value = coursesRes.data.result || []
+      const result = coursesRes.data.result || []
+      courses.value = result
+      currentPage.value = typeof result.currentPage === 'number' ? result.currentPage : page
+      totalPages.value = typeof result.totalPages === 'number' ? Math.max(1, result.totalPages) : 1
+      totalElements.value = typeof result.totalElements === 'number' ? result.totalElements : result.length
     }
     if (ordersRes.data && ordersRes.data.code === 1000) {
       const allOrders = ordersRes.data.result || []
@@ -125,6 +168,11 @@ const fetchMyCourses = async () => {
   } finally {
     isLoading.value = false
   }
+}
+
+const goToPage = (page) => {
+  if (page < 0 || page >= totalPages.value || page === currentPage.value) return
+  fetchMyCourses(page)
 }
 
 const handleContinue = (course) => {

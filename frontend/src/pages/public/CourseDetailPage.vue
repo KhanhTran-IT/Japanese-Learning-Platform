@@ -471,16 +471,9 @@ const checkEnrollmentStatus = async () => {
   // Check if student has an existing PENDING order for this paid course
   if (course.value.courseType !== 'FREE') {
     try {
-      const ordersRes = await OrderService.getMyOrders()
-      if (ordersRes.data && ordersRes.data.code === 1000) {
-        const myOrders = ordersRes.data.result || []
-        const pending = myOrders.find(o => 
-          o.status === 'PENDING' && 
-          o.items?.some(item => item.courseId === course.value.id)
-        )
-        if (pending) {
-          existingPendingOrder.value = pending
-        }
+      const pendingRes = await OrderService.getPendingOrderByCourseId(course.value.id)
+      if (pendingRes?.data?.code === 1000 && pendingRes.data.result) {
+        existingPendingOrder.value = pendingRes.data.result
       }
     } catch (orderErr) {
       console.error('Pending order check failed:', orderErr)
@@ -583,19 +576,13 @@ const handlePurchase = async () => {
     // Handle ORDER_DUPLICATE_PENDING (5004)
     if (errorCode === 5004) {
       try {
-        const myOrdersRes = await OrderService.getMyOrders()
-        if (myOrdersRes.data && myOrdersRes.data.code === 1000) {
-          const pendingOrder = myOrdersRes.data.result?.find(order =>
-            order.status === 'PENDING' &&
-            order.items?.some(item => item.courseId === course.value.id)
-          )
-          if (pendingOrder) {
-            router.push(`/checkout/${pendingOrder.id}`)
-            return
-          }
+        const pendingRes = await OrderService.getPendingOrderByCourseId(course.value.id)
+        if (pendingRes?.data?.code === 1000 && pendingRes.data.result) {
+          router.push(`/checkout/${pendingRes.data.result.id}`)
+          return
         }
       } catch (fetchErr) {
-        console.error('Error fetching pending orders on duplicate:', fetchErr)
+        console.error('Error fetching pending order on duplicate:', fetchErr)
       }
     }
     enrollErrorMsg.value = getApiErrorMessage(error, 'Không thể khởi tạo đơn hàng.')

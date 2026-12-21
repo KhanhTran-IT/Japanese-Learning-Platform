@@ -73,4 +73,12 @@ public class OrderController {
     public ApiResponse<OrderRes> getOrderById(@PathVariable Long id) {
         return ApiResponse.success("Lấy thông tin đơn hàng thành công", orderService.getOrderById(id));
     }
+
+    @GetMapping("/me/pending")
+    @PreAuthorize("hasRole('STUDENT')")
+    @Operation(summary = "Get pending order by course ID", description = "Retrieves the student's active PENDING order for a specific course, if any")
+    public ApiResponse<OrderRes> getPendingOrderByCourseId(@RequestParam Long courseId) {
+        return ApiResponse.success("Kiểm tra đơn hàng chờ thanh toán thành công",
+                orderService.getPendingOrderByCourseId(courseId));
+    }
 }

@@ -13,4 +13,6 @@ public interface OrderService {
         return getMyOrders(PageRequest.of(0, 10));
     }
     OrderRes getOrderById(Long id);
+
+    OrderRes getPendingOrderByCourseId(Long courseId);
 }

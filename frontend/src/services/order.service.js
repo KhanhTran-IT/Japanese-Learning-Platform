@@ -61,6 +61,15 @@ export const OrderService = {
    */
   getOrderById(orderId) {
     return api.get(`/v1/orders/${orderId}`)
+  },
+
+  /**
+   * GET /api/v1/orders/me/pending?courseId=...
+   * Kiểm tra đơn hàng PENDING của học viên hiện tại cho một khóa học cụ thể.
+   * @param {number|string} courseId
+   */
+  getPendingOrderByCourseId(courseId) {
+    return api.get('/v1/orders/me/pending', { params: { courseId } })
   }
 }
 

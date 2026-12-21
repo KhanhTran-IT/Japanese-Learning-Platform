@@ -54,4 +54,16 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     boolean existsByUserIdAndCourseIdAndStatus(@Param("userId") Long userId,
                                               @Param("courseId") Long courseId,
                                               @Param("status") OrderStatus status);
+
+    @EntityGraph(attributePaths = {"items", "items.course"})
+    @Query("SELECT DISTINCT o FROM Order o " +
+           "JOIN o.items item " +
+           "WHERE o.user.id = :userId " +
+           "AND item.course.id = :courseId " +
+           "AND o.status = :status " +
+           "ORDER BY o.createdAt DESC, o.id DESC")
+    List<Order> findOrdersByUserIdAndCourseIdAndStatus(@Param("userId") Long userId,
+                                                       @Param("courseId") Long courseId,
+                                                       @Param("status") OrderStatus status,
+                                                       Pageable pageable);
 }
