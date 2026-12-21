@@ -9194,3 +9194,37 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Không phát sinh N+1 query (tối đa 1 query đếm cho `page > 0`)
 - [x] Loại trừ `isPrivateLeaderboard = true` khỏi tính hạng
 - [x] Unit + Integration tests (14/14) pass 100%
+
+
+---
+
+### 21/12/2026 - Phân trang Student Course/Order History & Targeted Pending Order Lookup (#552)
+
+### 1. Mục tiêu
+
+- Chuyển `MyCoursesPage.vue` sang `GET /users/me/courses/paged` và `OrderHistoryPage.vue` sang `GET /v1/orders/me?page=&size=` với UI chuyển trang rõ ràng, giữ nguyên loading/empty/error/retry.
+- Loại bỏ việc quét danh sách không giới hạn để tìm đơn hàng `PENDING` ở `CourseDetailPage.vue`, `MyCoursesPage.vue`, `OrderHistoryPage.vue` và `CheckoutPage.vue`.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- Backend: [`OrderController`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_order/controller/OrderController.java) thêm `GET /api/v1/orders/me/pending?courseId=` ép quyền `STUDENT`, lọc theo `userId` từ `SecurityContextHolder` và `OrderStatus.PENDING`.
+- Frontend: [`order.service.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/order.service.js) thêm `getPendingOrderByCourseId(courseId)` và giữ tương thích ngược cho `getMyOrders(params)`.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- Backend: `mvn test -Dtest=OrderControllerIT,OrderPaginationAndIsolationIT,OrderServiceImplTest` -> **40/40 passed**.
+- Frontend: `npx vitest run` (7 files gồm `MyCoursesPage.spec.js`, `OrderHistoryPage.spec.js`, `CourseDetailPage.spec.js`, `order.service.spec.js`, `student.service.spec.js`, `CheckoutPage.spec.js`, `StudentDashboardPage.spec.js`) -> **54/54 passed**; `npm run build` thành công.
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] `MyCoursesPage.vue` và `OrderHistoryPage.vue` phân trang đầy đủ với nút Trước/Sau và trạng thái loading/empty/error/retry
+- [x] `GET /api/v1/orders/me/pending?courseId=` kiểm tra ownership và status `PENDING` phía server
+- [x] Không còn quét toàn bộ đơn hàng để tìm `PENDING` ở `CourseDetailPage.vue`
+- [x] Giữ tương thích ngược cho `OrderService.getMyOrders()` và `StudentService.getMyCourses()`
+- [x] Backend (40/40) + Frontend (54/54) + `vite build` pass 100%
