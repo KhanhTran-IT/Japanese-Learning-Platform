@@ -12524,3 +12524,16 @@ Khi bảng xếp hạng hỗ trợ phân trang (`ORDER BY totalXp DESC, id ASC`)
    - Trên `page == 0`, phần tử đầu tiên luôn có hạng `1`.
    - Trên `page > 0`, chỉ cần **1 query scalar duy nhất** `countPublicUsersWithHigherXp` cho phần tử đầu trang (`i = 0`) để biết có bao nhiêu người đứng trên nó (vì nhóm đồng điểm có thể kéo dài từ trang trước).
    - Từ `i = 1` trở đi trong cùng trang: nếu `xp == previousXp` thì giữ nguyên `currentRank`; nếu `xp < previousXp` thì không thể có ai ở trang trước bằng `xp`, nên `currentRank = offset + i + 1`.
+
+
+---
+
+## 276. Targeted Pending-Order Lookup & Bounded Pagination 🟢
+
+### Khái niệm là gì?
+
+1. **Targeted Lookup thay vì Client-Side Scan**:
+   - Khi cần kiểm tra xem học viên có đơn hàng `PENDING` cho một `courseId` cụ thể hay không, việc gọi `GET /v1/orders/me` rồi `.find(...)` ở frontend vừa tốn băng thông vừa sai nếu đơn `PENDING` nằm ở trang sau (`page > 0`).
+   - Endpoint chuyên biệt `GET /api/v1/orders/me/pending?courseId=` truy vấn trực tiếp theo `(userId, courseId, OrderStatus.PENDING)` với `PageRequest.of(0, 1)`, đảm bảo O(1) và ép kiểm tra ownership + status phía server.
+2. **Vue `@click="fetchOrders()"` vs `@click="fetchOrders"`**:
+   - Khi hàm `fetchOrders(page = currentPage.value)` nhận tham số mặc định, nếu gắn `@click="fetchOrders"` trong template, Vue sẽ truyền `PointerEvent` làm đối số `page`, gây lỗi `page=[object PointerEvent]` khi retry. Luôn gọi `@click="fetchOrders()"` để giữ đúng tham số mặc định.

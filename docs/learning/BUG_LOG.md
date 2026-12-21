@@ -3947,3 +3947,21 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 1. Thêm `UserScoreRepository.countPublicUsersWithHigherXp(periodType, periodValue, xp)` để lấy chính xác số user public có `totalXp > xp` cho phần tử đầu trang khi `page > 0` (0 query phụ trên `page == 0`, tối đa 1 query trên `page > 0`, không N+1).
 2. Cập nhật `LeaderboardServiceImpl.getLeaderboard` áp dụng **Standard Competition Ranking (`1, 1, 3, ...`)** cho mọi dòng trong trang và đồng nhất với `currentUserRanking`, vẫn giữ nguyên `ORDER BY totalXp DESC, id ASC` và loại trừ `isPrivateLeaderboard = true`.
 3. Bổ sung unit tests và integration tests cho đồng điểm hạng nhất, đồng điểm qua ranh giới trang (`1, 1 | 1, 4 | 4, 6`), và `currentUserRanking` -> **14/14 PASS**.
+
+
+---
+
+### Bug #106: Unbounded Order/Course Scans & Unpaginated Student History (#552)
+
+- **Ngày phát hiện:** 21/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟡 Medium (Performance & Correctness: `MyCoursesPage.vue` và `OrderHistoryPage.vue` gọi API không truyền tham số phân trang và không có UI chuyển trang; `CourseDetailPage.vue` kiểm tra đơn hàng `PENDING` bằng cách gọi `OrderService.getMyOrders()` không tham số rồi `.find(...)` trên trang đầu tiên, có thể bỏ sót đơn `PENDING` khi học viên có nhiều hơn 10 đơn hàng)
+- **Thành phần ảnh hưởng:**
+  - [`OrderRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_order/repository/OrderRepository.java), [`OrderService.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_order/service/OrderService.java), [`OrderServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_order/service/OrderServiceImpl.java), [`OrderController.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_order/controller/OrderController.java)
+  - [`order.service.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/order.service.js), [`CourseDetailPage.vue`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/public/CourseDetailPage.vue), [`MyCoursesPage.vue`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/student/MyCoursesPage.vue), [`OrderHistoryPage.vue`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/student/OrderHistoryPage.vue), [`CheckoutPage.vue`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/student/CheckoutPage.vue)
+
+**Cách fix:**
+1. Thêm endpoint `GET /api/v1/orders/me/pending?courseId=` (`@PreAuthorize("hasRole('STUDENT')")`) trả về đúng 1 đơn hàng `PENDING` thuộc sở hữu học viên hiện tại cho `courseId` qua query giới hạn `PageRequest.of(0, 1)` trong `OrderRepository.findOrdersByUserIdAndCourseIdAndStatus`.
+2. Cập nhật `MyCoursesPage.vue` dùng `StudentService.getMyCourses({ page, size: 12 })` (`/users/me/courses/paged`) và `OrderHistoryPage.vue` dùng `OrderService.getMyOrders({ page, size: 10 })` (`/v1/orders/me?page=&size=`) với điều hướng phân trang Trước/Sau và giữ nguyên trạng thái loading/empty/error/retry (`@click="fetchMyCourses()"` / `@click="fetchOrders()"`).
+3. Thay thế quét danh sách ở `CourseDetailPage.vue` bằng `OrderService.getPendingOrderByCourseId(courseId)` (cả lúc mount và khi khôi phục lỗi `5004`), đồng thời giới hạn query ở banner pending của `MyCoursesPage.vue` (`size: 5`) và `goToLearningFlow` (`size: 50`).
+4. Bổ sung tests backend (`OrderControllerIT`, `OrderPaginationAndIsolationIT` — 40/40 PASS) và frontend (`MyCoursesPage.spec.js`, `OrderHistoryPage.spec.js`, `CourseDetailPage.spec.js`, `order.service.spec.js` — 7 files, 54/54 PASS, `vite build` PASS).

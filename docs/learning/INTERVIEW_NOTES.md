@@ -7531,3 +7531,14 @@ Trả lời:
 - Vì danh sách đã được sắp xếp `ORDER BY totalXp DESC, id ASC`, chỉ có **phần tử đầu tiên của trang** (`i = 0`) mới có khả năng bị ảnh hưởng bởi nhóm đồng điểm từ trang trước.
 - Ta chỉ cần gọi 1 query `COUNT(us)` đếm số user public có `totalXp > content.get(0).getTotalXp()` để xác định `currentRank` cho phần tử đầu trang (`page == 0` thì mặc định là `1` không cần query).
 - Các phần tử còn lại trên trang chỉ cần so sánh `xp` với `previousXp`: bằng nhau thì giữ `currentRank`, nhỏ hơn thì gán `offset + i + 1`.
+
+
+---
+
+## Paginated Student History & Targeted Pending Order Lookup (#552)
+
+#### Câu 1: Tại sao không nên dùng `GET /v1/orders/me` ở frontend để kiểm tra đơn hàng `PENDING` của một khóa học?
+
+Trả lời:
+- `GET /v1/orders/me` là API phân trang (mặc định `size = 10`). Nếu học viên có nhiều hơn 10 đơn hàng, đơn `PENDING` có thể nằm ở trang 1 hoặc trang 2, khiến `.find(...)` trên trang 0 bị miss.
+- Tạo endpoint chuyên biệt `GET /api/v1/orders/me/pending?courseId=` truy vấn trực tiếp trên DB theo `(userId, courseId, PENDING)` với `PageRequest.of(0, 1)` giải quyết triệt để cả hiệu năng lẫn tính đúng đắn và bảo mật ownership phía server.
