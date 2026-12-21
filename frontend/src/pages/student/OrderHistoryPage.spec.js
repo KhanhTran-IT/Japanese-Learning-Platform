@@ -296,4 +296,45 @@ describe('OrderHistoryPage.vue', () => {
     expect(writeTextSpy).toHaveBeenCalledWith('ORD-COPY-ME')
     expect(wrapper.text()).toContain('Đã sao chép')
   })
+
+  it('supports paginated navigation across pages', async () => {
+    const page0 = Object.assign(
+      [{ id: 701, orderCode: 'ORD-PAGE-0', status: 'PAID', finalAmount: 350000, items: [] }],
+      { currentPage: 0, pageSize: 10, totalPages: 2, totalElements: 11 }
+    )
+    const page1 = Object.assign(
+      [{ id: 702, orderCode: 'ORD-PAGE-1', status: 'PENDING', finalAmount: 500000, items: [] }],
+      { currentPage: 1, pageSize: 10, totalPages: 2, totalElements: 11 }
+    )
+
+    OrderService.getMyOrders
+      .mockResolvedValueOnce({ data: { code: 1000, result: page0 } })
+      .mockResolvedValueOnce({ data: { code: 1000, result: page1 } })
+      .mockResolvedValueOnce({ data: { code: 1000, result: page0 } })
+
+    const wrapper = await mountComponent()
+
+    expect(OrderService.getMyOrders).toHaveBeenCalledWith({ page: 0, size: 10 })
+    expect(wrapper.text()).toContain('ORD-PAGE-0')
+    expect(wrapper.find('[data-testid="order-history-pagination"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Trang 1 / 2')
+
+    const prevBtn = wrapper.find('[data-testid="order-history-prev-btn"]')
+    const nextBtn = wrapper.find('[data-testid="order-history-next-btn"]')
+    expect(prevBtn.attributes('disabled')).toBeDefined()
+    expect(nextBtn.attributes('disabled')).toBeUndefined()
+
+    await nextBtn.trigger('click')
+    await flushPromises()
+
+    expect(OrderService.getMyOrders).toHaveBeenCalledWith({ page: 1, size: 10 })
+    expect(wrapper.text()).toContain('ORD-PAGE-1')
+    expect(wrapper.text()).toContain('Trang 2 / 2')
+
+    await wrapper.find('[data-testid="order-history-prev-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(OrderService.getMyOrders).toHaveBeenLastCalledWith({ page: 0, size: 10 })
+    expect(wrapper.text()).toContain('ORD-PAGE-0')
+  })
 })

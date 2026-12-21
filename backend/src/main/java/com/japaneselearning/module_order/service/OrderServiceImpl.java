@@ -225,6 +225,26 @@ public class OrderServiceImpl implements OrderService {
         return mapToOrderRes(order);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public OrderRes getPendingOrderByCourseId(Long courseId) {
+        if (courseId == null) {
+            return null;
+        }
+
+        User currentUser = getCurrentUser();
+        List<Order> pendingOrders = orderRepository.findOrdersByUserIdAndCourseIdAndStatus(
+                currentUser.getId(),
+                courseId,
+                OrderStatus.PENDING,
+                PageRequest.of(0, 1)
+        );
+        if (pendingOrders.isEmpty()) {
+            return null;
+        }
+        return mapToOrderRes(pendingOrders.get(0));
+    }
+
     private User getCurrentUser() {
         String email = SecurityContextHolder.getContext().getAuthentication().getName();
         return userRepository.findByEmail(email)

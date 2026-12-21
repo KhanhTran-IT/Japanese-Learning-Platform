@@ -249,4 +249,29 @@ class OrderPaginationAndIsolationIT {
                 .isInstanceOf(AppException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ORDER_ACCESS_DENIED);
     }
+
+    @Test
+    @DisplayName("Pending order lookup by courseId: Chỉ trả về đơn PENDING của đúng học viên, bỏ qua PAID/CANCELLED và đơn của học viên khác")
+    void testGetPendingOrderByCourseId_OwnershipAndStatusIsolation() {
+        LocalDateTime now = LocalDateTime.now();
+        // Student B has a PENDING order for this course
+        createOrder(studentB, "ORD-PEND-B", OrderStatus.PENDING, now.minusMinutes(10));
+        // Student A has CANCELLED and PAID orders, no PENDING yet
+        createOrder(studentA, "ORD-CANC-A", OrderStatus.CANCELLED, now.minusMinutes(30));
+        createOrder(studentA, "ORD-PAID-A", OrderStatus.PAID, now.minusMinutes(20));
+
+        authenticateAs(studentA);
+        assertThat(orderService.getPendingOrderByCourseId(course.getId())).isNull();
+
+        // Now Student A creates a PENDING order for the same course
+        Order pendingA = createOrder(studentA, "ORD-PEND-A", OrderStatus.PENDING, now.minusMinutes(5));
+        OrderRes foundA = orderService.getPendingOrderByCourseId(course.getId());
+
+        assertThat(foundA).isNotNull();
+        assertThat(foundA.getId()).isEqualTo(pendingA.getId());
+        assertThat(foundA.getStatus()).isEqualTo(OrderStatus.PENDING);
+
+        // Lookup for non-existent courseId returns null
+        assertThat(orderService.getPendingOrderByCourseId(999999L)).isNull();
+    }
 }
