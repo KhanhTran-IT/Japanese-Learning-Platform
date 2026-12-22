@@ -13,6 +13,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import com.japaneselearning.module_course.enums.CourseType;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -84,4 +85,16 @@ public interface CourseRepository extends JpaRepository<Course, Long>, CourseRep
 
     @EntityGraph(attributePaths = {"teacher"})
     List<Course> findTop5ByOrderByCreatedAtDesc();
+
+    interface RecentCourseSummaryProjection {
+        Long getId();
+        String getTitle();
+        String getTeacherName();
+        CourseStatus getStatus();
+        LocalDateTime getCreatedAt();
+    }
+
+    @Query("SELECT c.id AS id, c.title AS title, t.fullName AS teacherName, c.status AS status, c.createdAt AS createdAt " +
+           "FROM Course c LEFT JOIN c.teacher t ORDER BY c.createdAt DESC, c.id DESC")
+    List<RecentCourseSummaryProjection> findRecentCourseSummaries(Pageable pageable);
 }
