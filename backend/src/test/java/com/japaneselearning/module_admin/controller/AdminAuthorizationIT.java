@@ -12,6 +12,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import com.japaneselearning.module_admin.service.AdminDashboardService;
 import com.japaneselearning.module_admin.service.AdminUserService;
 
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -29,11 +31,22 @@ public class AdminAuthorizationIT {
     private AdminUserService adminUserService;
 
     @Test
+    void dashboardAccess_Unauthenticated_ReturnsUnauthorized() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/dashboard")
+                .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnauthorized());
+
+        verify(adminDashboardService, never()).getDashboardStats();
+    }
+
+    @Test
     @WithMockUser(roles = "STUDENT")
     void dashboardAccess_AsStudent_ReturnsForbidden() throws Exception {
         mockMvc.perform(get("/api/v1/admin/dashboard")
                 .contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isForbidden());
+
+        verify(adminDashboardService, never()).getDashboardStats();
     }
 
     @Test
@@ -42,6 +55,18 @@ public class AdminAuthorizationIT {
         mockMvc.perform(get("/api/v1/admin/dashboard")
                 .contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isForbidden());
+
+        verify(adminDashboardService, never()).getDashboardStats();
+    }
+
+    @Test
+    @WithMockUser(roles = "CONTENT_EDITOR")
+    void dashboardAccess_AsContentEditor_ReturnsForbidden() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/dashboard")
+                .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isForbidden());
+
+        verify(adminDashboardService, never()).getDashboardStats();
     }
 
     @Test
@@ -50,6 +75,18 @@ public class AdminAuthorizationIT {
         mockMvc.perform(get("/api/v1/admin/dashboard")
                 .contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk());
+
+        verify(adminDashboardService).getDashboardStats();
+    }
+
+    @Test
+    @WithMockUser(roles = "SUPER_ADMIN")
+    void dashboardAccess_AsSuperAdmin_ReturnsOk() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/dashboard")
+                .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk());
+
+        verify(adminDashboardService).getDashboardStats();
     }
 
     @Test

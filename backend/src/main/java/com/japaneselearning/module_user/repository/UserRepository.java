@@ -13,6 +13,8 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -50,4 +52,39 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @org.springframework.data.jpa.repository.Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("UPDATE User u SET u.tokenVersion = COALESCE(u.tokenVersion, 1) + 1 WHERE u.id = :id")
     int incrementTokenVersion(@Param("id") Long id);
+
+    interface AdminDashboardCountsProjection {
+        long getTotalUsers();
+        long getTotalCourses();
+        long getTotalLessons();
+        long getTotalEnrollments();
+    }
+
+    interface RecentUserSummaryProjection {
+        Long getId();
+        String getFullName();
+        String getEmail();
+        LocalDateTime getCreatedAt();
+    }
+
+    interface UserRoleProjection {
+        Long getUserId();
+        RoleName getRoleName();
+    }
+
+    @Query(value = "SELECT " +
+            "(SELECT COUNT(*) FROM users) AS totalUsers, " +
+            "(SELECT COUNT(*) FROM courses) AS totalCourses, " +
+            "(SELECT COUNT(*) FROM lessons) AS totalLessons, " +
+            "(SELECT COUNT(*) FROM course_enrollments) AS totalEnrollments",
+            nativeQuery = true)
+    AdminDashboardCountsProjection findDashboardCounts();
+
+    @Query("SELECT u.id AS id, u.fullName AS fullName, u.email AS email, u.createdAt AS createdAt " +
+           "FROM User u ORDER BY u.createdAt DESC, u.id DESC")
+    List<RecentUserSummaryProjection> findRecentUserSummaries(Pageable pageable);
+
+    @Query("SELECT u.id AS userId, r.name AS roleName " +
+           "FROM User u JOIN u.roles r WHERE u.id IN :userIds")
+    List<UserRoleProjection> findRoleNamesByUserIds(@Param("userIds") Collection<Long> userIds);
 }
