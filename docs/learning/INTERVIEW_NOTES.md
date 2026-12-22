@@ -7542,3 +7542,14 @@ Trả lời:
 Trả lời:
 - `GET /v1/orders/me` là API phân trang (mặc định `size = 10`). Nếu học viên có nhiều hơn 10 đơn hàng, đơn `PENDING` có thể nằm ở trang 1 hoặc trang 2, khiến `.find(...)` trên trang 0 bị miss.
 - Tạo endpoint chuyên biệt `GET /api/v1/orders/me/pending?courseId=` truy vấn trực tiếp trên DB theo `(userId, courseId, PENDING)` với `PageRequest.of(0, 1)` giải quyết triệt để cả hiệu năng lẫn tính đúng đắn và bảo mật ownership phía server.
+
+
+---
+
+## Admin Dashboard Optimization (#555)
+
+#### Câu 1: Vì sao `findTop5ByOrderByCreatedAtDesc()` kèm `@EntityGraph(attributePaths = {"roles"})` lại nguy hiểm khi bảng `users` lớn?
+
+Trả lời:
+- Vì `roles` là quan hệ `@ManyToMany` (collection). Khi kết hợp `JOIN FETCH` / `@EntityGraph` trên collection với phân trang (`Top 5` / `Pageable`), Hibernate không thể đẩy `LIMIT 5` xuống SQL mà phải tải toàn bộ kết quả vào bộ nhớ JVM rồi mới cắt (`HHH90003004`), gây tốn RAM và chậm dần theo kích thước bảng.
+- Tách thành 2 bước: (1) query projection `findRecentUserSummaries(PageRequest.of(0, 5))` có `ORDER BY createdAt DESC, id DESC` (dùng index `V29`), và (2) query batch `findRoleNamesByUserIds(userIds)` cho tối đa 5 user vừa lấy.

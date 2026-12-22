@@ -12537,3 +12537,17 @@ Khi bảng xếp hạng hỗ trợ phân trang (`ORDER BY totalXp DESC, id ASC`)
    - Endpoint chuyên biệt `GET /api/v1/orders/me/pending?courseId=` truy vấn trực tiếp theo `(userId, courseId, OrderStatus.PENDING)` với `PageRequest.of(0, 1)`, đảm bảo O(1) và ép kiểm tra ownership + status phía server.
 2. **Vue `@click="fetchOrders()"` vs `@click="fetchOrders"`**:
    - Khi hàm `fetchOrders(page = currentPage.value)` nhận tham số mặc định, nếu gắn `@click="fetchOrders"` trong template, Vue sẽ truyền `PointerEvent` làm đối số `page`, gây lỗi `page=[object PointerEvent]` khi retry. Luôn gọi `@click="fetchOrders()"` để giữ đúng tham số mặc định.
+
+
+---
+
+## 277. Avoiding Hibernate `HHH90003004` & Fan-out in Admin Dashboard Queries 🟢
+
+### Khái niệm là gì?
+
+1. **Projection + Batch Role Lookup thay cho `@EntityGraph` Collection + `Pageable`**:
+   - Khi dùng `@EntityGraph(attributePaths = {"roles"})` trên query có `Pageable` (`LIMIT 5`), Hibernate không thể áp dụng `LIMIT` ở tầng SQL vì `JOIN` với collection `roles` làm nhân bản số dòng. Kết quả là Hibernate tải toàn bộ bảng vào RAM rồi cắt top 5 (`HHH90003004`).
+   - Giải pháp chuẩn: truy vấn projection phẳng chỉ lấy các cột cần thiết với `PageRequest.of(0, 5)` (`ORDER BY createdAt DESC, id DESC`), sau đó lấy `roles` cho đúng 5 `userId` đó bằng `WHERE u.id IN :userIds`.
+2. **Scalar Aggregate Subquery + Short-Lived Redis Cache**:
+   - Gộp 4 phép đếm độc lập thành 1 câu SQL `SELECT (SELECT COUNT(*) FROM users) ...` giảm round-trip DB.
+   - Kết hợp Redis cache ngắn hạn (`TTL = 30s`) cho dữ liệu thống kê tổng hợp (không chứa dữ liệu riêng tư theo user) giúp hấp thụ burst traffic mà vẫn tự fallback về DB nếu Redis mất kết nối.

@@ -3965,3 +3965,23 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 2. Cập nhật `MyCoursesPage.vue` dùng `StudentService.getMyCourses({ page, size: 12 })` (`/users/me/courses/paged`) và `OrderHistoryPage.vue` dùng `OrderService.getMyOrders({ page, size: 10 })` (`/v1/orders/me?page=&size=`) với điều hướng phân trang Trước/Sau và giữ nguyên trạng thái loading/empty/error/retry (`@click="fetchMyCourses()"` / `@click="fetchOrders()"`).
 3. Thay thế quét danh sách ở `CourseDetailPage.vue` bằng `OrderService.getPendingOrderByCourseId(courseId)` (cả lúc mount và khi khôi phục lỗi `5004`), đồng thời giới hạn query ở banner pending của `MyCoursesPage.vue` (`size: 5`) và `goToLearningFlow` (`size: 50`).
 4. Bổ sung tests backend (`OrderControllerIT`, `OrderPaginationAndIsolationIT` — 40/40 PASS) và frontend (`MyCoursesPage.spec.js`, `OrderHistoryPage.spec.js`, `CourseDetailPage.spec.js`, `order.service.spec.js` — 7 files, 54/54 PASS, `vite build` PASS).
+
+
+---
+
+### Bug #107: Admin Dashboard Query Fan-out & Duplicate `app.admin` YAML Key (#555)
+
+- **Ngày phát hiện:** 22/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟡 Medium (Performance & Config: `AdminDashboardServiceImpl.getDashboardStats()` thực hiện 4 query `count()` độc lập cộng với `findTop5ByOrderByCreatedAtDesc()` kèm `@EntityGraph(attributePaths = {"roles"})` trên `users` gây cảnh báo Hibernate `HHH90003004` tải toàn bộ bảng vào RAM để cắt top 5; khi thêm `app.admin.dashboard.cache-ttl-seconds` vào cuối `application.yml` đã vô tình tạo khóa `admin:` trùng với `app.admin.email` khiến SnakeYAML ném `DuplicateKeyException` lúc khởi động)
+- **Thành phần ảnh hưởng:**
+  - [`AdminDashboardServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_admin/service/AdminDashboardServiceImpl.java)
+  - [`UserRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_user/repository/UserRepository.java), [`CourseRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseRepository.java)
+  - [`V29__add_admin_dashboard_indexes.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V29__add_admin_dashboard_indexes.sql), [`application.yml`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/application.yml)
+
+**Cách fix:**
+1. Gộp 4 query `count()` thành 1 query scalar `UserRepository.findDashboardCounts()`.
+2. Thay `findTop5ByOrderByCreatedAtDesc()` bằng projection nhẹ `findRecentUserSummaries(PageRequest.of(0, 5))` + batch `findRoleNamesByUserIds(...)` và `CourseRepository.findRecentCourseSummaries(PageRequest.of(0, 5))` với sắp xếp xác định `createdAt DESC, id DESC`, kèm index `V29__add_admin_dashboard_indexes.sql`.
+3. Bổ sung Redis cache ngắn hạn (`admin:dashboard:stats:v1`, TTL cấu hình `app.admin.dashboard.cache-ttl-seconds: 30`) tự fallback về DB khi Redis lỗi.
+4. Gộp `dashboard.cache-ttl-seconds` vào đúng block `app.admin` trong `application.yml` và kiểm tra duplicate-key trên toàn bộ file YAML.
+5. Bổ sung unit, integration (Hibernate Statistics $\le 4$ SQL statements), và authorization tests (`AdminAuthorizationIT`) -> **14/14 PASS** (và **33/33 PASS** khi chạy kèm `CourseRepositoryTest`).

@@ -9228,3 +9228,38 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Không còn quét toàn bộ đơn hàng để tìm `PENDING` ở `CourseDetailPage.vue`
 - [x] Giữ tương thích ngược cho `OrderService.getMyOrders()` và `StudentService.getMyCourses()`
 - [x] Backend (40/40) + Frontend (54/54) + `vite build` pass 100%
+
+
+---
+
+### 22/12/2026 - Tối ưu AdminDashboardServiceImpl.getDashboardStats() & Redis TTL Cache (#555)
+
+### 1. Mục tiêu
+
+- Giảm query fan-out trong `AdminDashboardServiceImpl.getDashboardStats()`, loại bỏ full-table scan / in-memory slicing (`HHH90003004`) và đảm bảo thứ tự xác định `createdAt DESC, id DESC` cho `recentUsers` và `recentCourses`.
+- Bổ sung Redis cache ngắn hạn với TTL rõ ràng (`30s`), giữ nguyên response contract `AdminDashboardRes` và phân quyền `ADMIN` / `SUPER_ADMIN`.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`UserRepository`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_user/repository/UserRepository.java): `findDashboardCounts()` gộp 4 `COUNT(*)` thành 1 query scalar; `findRecentUserSummaries(Pageable)` + `findRoleNamesByUserIds(Collection<Long>)` tránh `@EntityGraph` collection trên `Pageable`.
+- [`CourseRepository`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseRepository.java) & [`V29__add_admin_dashboard_indexes.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V29__add_admin_dashboard_indexes.sql): projection `findRecentCourseSummaries` + index `(created_at DESC, id DESC)`.
+- [`AdminDashboardServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_admin/service/AdminDashboardServiceImpl.java): cache key `admin:dashboard:stats:v1` với `StringRedisTemplate` và fallback về DB khi Redis gặp sự cố.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- `mvn test -Dtest=AdminDashboardServiceImplTest,AdminDashboardServiceIT,AdminAuthorizationIT`: **14/14 passed** (và **33/33 passed** khi chạy kèm `CourseRepositoryTest`).
+- Kiểm tra YAML duplicate-key trên `application.yml`, `application-prod.yml`, `application-dev.yml` đều `OK`.
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Gộp 4 query `count()` thành 1 query scalar `findDashboardCounts()`
+- [x] Sắp xếp xác định `createdAt DESC, id DESC` với index hỗ trợ (`V29`)
+- [x] Redis cache ngắn hạn với TTL `30s` và graceful fallback khi Redis lỗi
+- [x] Không có duplicate YAML key trong `application.yml`
+- [x] Unit + Integration (`Hibernate Statistics <= 4` SQL) + Authorization tests pass 100%
