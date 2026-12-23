@@ -7553,3 +7553,10 @@ Trả lời:
 Trả lời:
 - `/api/v1/payments/webhook` được cấu hình `permitAll()` trong `SecurityConfig` để nhận callback từ cổng thanh toán bên ngoài.
 - Nếu `handleGenericWebhook` không chặn `method=SIMULATION`, kẻ tấn công không cần đăng nhập vẫn có thể gọi trực tiếp `POST /api/v1/payments/webhook?method=SIMULATION&orderCode=ORD-123` để kích hoạt `SimulationPaymentGateway.processWebhook` (vốn luôn trả về `signatureValid=true`, `SUCCESS`) và hoàn tất đơn hàng trên production.
+## Admin Dashboard Optimization (#555)
+
+#### Câu 1: Vì sao `findTop5ByOrderByCreatedAtDesc()` kèm `@EntityGraph(attributePaths = {"roles"})` lại nguy hiểm khi bảng `users` lớn?
+
+Trả lời:
+- Vì `roles` là quan hệ `@ManyToMany` (collection). Khi kết hợp `JOIN FETCH` / `@EntityGraph` trên collection với phân trang (`Top 5` / `Pageable`), Hibernate không thể đẩy `LIMIT 5` xuống SQL mà phải tải toàn bộ kết quả vào bộ nhớ JVM rồi mới cắt (`HHH90003004`), gây tốn RAM và chậm dần theo kích thước bảng.
+- Tách thành 2 bước: (1) query projection `findRecentUserSummaries(PageRequest.of(0, 5))` có `ORDER BY createdAt DESC, id DESC` (dùng index `V29`), và (2) query batch `findRoleNamesByUserIds(userIds)` cho tối đa 5 user vừa lấy.
