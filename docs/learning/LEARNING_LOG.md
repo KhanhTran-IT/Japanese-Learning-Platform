@@ -9232,6 +9232,12 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 
 ---
 
+### 23/12/2026 - Chặn Simulation Bypass trên Generic Payment Webhook (#558)
+
+### 1. Mục tiêu
+
+- Ngăn chặn caller chưa xác thực lợi dụng `POST /api/v1/payments/webhook?method=SIMULATION` để hoàn tất đơn hàng `PENDING` sang `PAID` khi đang chạy ở `prod` hoặc khi `app.payment.simulation-enabled=false`.
+- Áp dụng một chính sách server-side duy nhất cho mọi luồng simulation, giữ nguyên luồng VNPay webhook và chữ ký HMAC-SHA512.
 ### 22/12/2026 - Tối ưu AdminDashboardServiceImpl.getDashboardStats() & Redis TTL Cache (#555)
 
 ### 1. Mục tiêu
@@ -9243,6 +9249,9 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 
 ### 2. Kiến thức cốt lõi
 
+- [`PaymentServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/service/PaymentServiceImpl.java): `ensureSimulationAllowed()` được dùng thống nhất cho `createPayment`, `simulatePayment`, và `handleGenericWebhook(PaymentMethod.SIMULATION, ...)`.
+- [`SimulationPaymentGateway`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/gateway/simulation/SimulationPaymentGateway.java): fail-closed nếu bị gọi trực tiếp khi `prod` hoặc `simulationEnabled=false`.
+- [`.trivyignore`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/.trivyignore): xử lý `CVE-2026-118028` (`tomcat-embed-core` `RewriteValve` không sử dụng).
 - [`UserRepository`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_user/repository/UserRepository.java): `findDashboardCounts()` gộp 4 `COUNT(*)` thành 1 query scalar; `findRecentUserSummaries(Pageable)` + `findRoleNamesByUserIds(Collection<Long>)` tránh `@EntityGraph` collection trên `Pageable`.
 - [`CourseRepository`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseRepository.java) & [`V29__add_admin_dashboard_indexes.sql`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/db/migration/V29__add_admin_dashboard_indexes.sql): projection `findRecentCourseSummaries` + index `(created_at DESC, id DESC)`.
 - [`AdminDashboardServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_admin/service/AdminDashboardServiceImpl.java): cache key `admin:dashboard:stats:v1` với `StringRedisTemplate` và fallback về DB khi Redis gặp sự cố.
@@ -9251,6 +9260,7 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 
 ### 3. Kết quả & Kiểm thử
 
+- `mvn test -Dtest=PaymentWebhookSecurityIT,PaymentControllerIT,PaymentSimulationProductionGuardTest,PaymentServiceImplTest` -> **31/31 passed**.
 - `mvn test -Dtest=AdminDashboardServiceImplTest,AdminDashboardServiceIT,AdminAuthorizationIT`: **14/14 passed** (và **33/33 passed** khi chạy kèm `CourseRepositoryTest`).
 - Kiểm tra YAML duplicate-key trên `application.yml`, `application-prod.yml`, `application-dev.yml` đều `OK`.
 
@@ -9258,6 +9268,11 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 
 ### 4. Checklist tự kiểm tra
 
+- [x] `POST /api/v1/payments/webhook?method=SIMULATION` bị chặn (`403`, code `5007`) khi `prod` hoặc `simulation-enabled=false`
+- [x] Đơn hàng `PENDING` không bị chuyển `PAID`, không tạo `Payment` hay `CourseEnrollment`
+- [x] Webhook `VNPAY` có chữ ký hợp lệ vẫn hoạt động bình thường
+- [x] Đã xử lý `CVE-2026-118028` trong `.trivyignore` và `docs/CI_SECURITY_AND_TESTING.md`
+- [x] Unit + Controller + Integration tests (31/31) pass 100%
 - [x] Gộp 4 query `count()` thành 1 query scalar `findDashboardCounts()`
 - [x] Sắp xếp xác định `createdAt DESC, id DESC` với index hỗ trợ (`V29`)
 - [x] Redis cache ngắn hạn với TTL `30s` và graceful fallback khi Redis lỗi

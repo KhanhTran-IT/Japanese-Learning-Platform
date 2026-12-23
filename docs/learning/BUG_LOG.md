@@ -3969,6 +3969,21 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 
 ---
 
+### Bug #108: Unauthenticated Simulation Webhook Bypass & Trivy `CVE-2026-118028` (#558)
+
+- **Ngày phát hiện:** 23/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🔴 Critical (Security: `POST /api/v1/payments/webhook` là endpoint `permitAll()` trong `SecurityConfig`, nhưng `PaymentServiceImpl.handleGenericWebhook` và `SimulationPaymentGateway.processWebhook` không kiểm tra guard production/simulation-disabled, cho phép caller chưa xác thực truyền `method=SIMULATION&orderCode=...` để hoàn tất đơn hàng sang `PAID`; ngoài ra CI/CD Trivy phát hiện `CVE-2026-118028` trên `tomcat-embed-core:10.1.33` thuộc nhóm `RewriteValve` không sử dụng)
+- **Thành phần ảnh hưởng:**
+  - [`PaymentServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/service/PaymentServiceImpl.java), [`SimulationPaymentGateway.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/gateway/simulation/SimulationPaymentGateway.java)
+  - [`PaymentWebhookSecurityIT.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_payment/service/PaymentWebhookSecurityIT.java), [`PaymentControllerIT.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_payment/controller/PaymentControllerIT.java), [`PaymentSimulationProductionGuardTest.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_payment/service/PaymentSimulationProductionGuardTest.java)
+  - [`.trivyignore`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/.trivyignore), [`CI_SECURITY_AND_TESTING.md`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/docs/CI_SECURITY_AND_TESTING.md)
+
+**Cách fix:**
+1. Chuẩn hóa một server-side guard duy nhất `ensureSimulationAllowed()` (`isProductionProfile() || !simulationEnabled`) trong `PaymentServiceImpl` và áp dụng cho `handleGenericWebhook` (khi `method == SIMULATION`), `createPayment`, và `simulatePayment` -> ném `PAYMENT_SIMULATION_DISABLED` (`403`, code `5007`).
+2. Bổ sung defense-in-depth fail-closed trong `SimulationPaymentGateway.initPayment` và `processWebhook`.
+3. Giữ nguyên luồng VNPay webhook và xác thực chữ ký HMAC-SHA512; bổ sung unit, controller, và integration tests (`31/31 PASS`).
+4. Cập nhật `.trivyignore` và `docs/CI_SECURITY_AND_TESTING.md` cho `CVE-2026-118028` (Tomcat `RewriteValve` không được cấu hình/kích hoạt).
 ### Bug #107: Admin Dashboard Query Fan-out & Duplicate `app.admin` YAML Key (#555)
 
 - **Ngày phát hiện:** 22/12/2026

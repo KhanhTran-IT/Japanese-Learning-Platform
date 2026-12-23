@@ -7546,6 +7546,13 @@ Trả lời:
 
 ---
 
+## Payment Webhook Simulation Bypass Hardening (#558)
+
+#### Câu 1: Vì sao đã chặn `SIMULATION` ở `createPayment` và `simulatePayment` rồi mà vẫn có lỗ hổng nếu không chặn ở `handleGenericWebhook`?
+
+Trả lời:
+- `/api/v1/payments/webhook` được cấu hình `permitAll()` trong `SecurityConfig` để nhận callback từ cổng thanh toán bên ngoài.
+- Nếu `handleGenericWebhook` không chặn `method=SIMULATION`, kẻ tấn công không cần đăng nhập vẫn có thể gọi trực tiếp `POST /api/v1/payments/webhook?method=SIMULATION&orderCode=ORD-123` để kích hoạt `SimulationPaymentGateway.processWebhook` (vốn luôn trả về `signatureValid=true`, `SUCCESS`) và hoàn tất đơn hàng trên production.
 ## Admin Dashboard Optimization (#555)
 
 #### Câu 1: Vì sao `findTop5ByOrderByCreatedAtDesc()` kèm `@EntityGraph(attributePaths = {"roles"})` lại nguy hiểm khi bảng `users` lớn?

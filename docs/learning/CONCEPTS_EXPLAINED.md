@@ -12541,6 +12541,15 @@ Khi bảng xếp hạng hỗ trợ phân trang (`ORDER BY totalXp DESC, id ASC`)
 
 ---
 
+## 278. Hardening Public Payment Webhooks Against Simulation Bypass 🟢
+
+### Khái niệm là gì?
+
+1. **Public Webhook Endpoint vs Authenticated Simulation Endpoint**:
+   - Endpoint `/api/v1/payments/webhook` bắt buộc phải `permitAll()` để các cổng thanh toán bên ngoài (như VNPay) gọi về, nhưng độ tin cậy phải dựa vào **xác thực chữ ký mật mã (HMAC-SHA512)** của từng nhà cung cấp.
+   - `SimulationPaymentGateway` không có chữ ký mật mã thật; nếu cho phép đi qua public webhook mà không kiểm tra `ensureSimulationAllowed()`, bất kỳ ai cũng có thể gửi `method=SIMULATION&orderCode=...` để giả mạo thanh toán thành công.
+2. **Single Server-Side Policy + Defense-in-Depth**:
+   - Tập trung điều kiện `isProductionProfile() || !simulationEnabled` vào một hàm `ensureSimulationAllowed()` duy nhất ở `PaymentServiceImpl` (chặn trước khi tra cứu gateway/DB) và lặp lại guard fail-closed ngay trong `SimulationPaymentGateway`.
 ## 277. Avoiding Hibernate `HHH90003004` & Fan-out in Admin Dashboard Queries 🟢
 
 ### Khái niệm là gì?
