@@ -22,6 +22,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -186,5 +187,47 @@ class PaymentControllerIT {
                         .content(objectMapper.writeValueAsString(req)))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(5007));
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/payments/webhook?method=SIMULATION: Unauthenticated caller bị từ chối với 403 khi simulation bị tắt/prod")
+    void genericWebhook_SimulationDisabled_ReturnsForbidden() throws Exception {
+        when(paymentService.handleGenericWebhook(eq(PaymentMethod.SIMULATION), any(), any(), any()))
+                .thenThrow(new AppException(ErrorCode.PAYMENT_SIMULATION_DISABLED));
+
+        mockMvc.perform(post("/api/v1/payments/webhook")
+                        .param("method", "SIMULATION")
+                        .param("orderCode", "ORD-20261019-999999")
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(5007));
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/payments/webhook?method=VNPAY: Webhook hợp lệ vẫn xử lý bình thường")
+    void genericWebhook_ValidVnPay_ReturnsOk() throws Exception {
+        PaymentRes res = PaymentRes.builder()
+                .id(20L)
+                .orderId(5L)
+                .orderCode("ORD-20261019-555555")
+                .paymentMethod(PaymentMethod.VNPAY)
+                .paymentProvider("VNPAY")
+                .transactionCode("VNP-555555")
+                .amount(BigDecimal.valueOf(500000))
+                .status(PaymentStatus.SUCCESS)
+                .orderStatus(OrderStatus.PAID)
+                .build();
+
+        when(paymentService.handleGenericWebhook(eq(PaymentMethod.VNPAY), any(), any(), any()))
+                .thenReturn(res);
+
+        mockMvc.perform(post("/api/v1/payments/webhook")
+                        .param("method", "VNPAY")
+                        .param("vnp_TxnRef", "ORD-20261019-555555")
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(1000))
+                .andExpect(jsonPath("$.result.orderStatus").value("PAID"))
+                .andExpect(jsonPath("$.result.paymentMethod").value("VNPAY"));
     }
 }
