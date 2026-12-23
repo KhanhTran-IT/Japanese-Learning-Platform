@@ -11,6 +11,8 @@ import com.japaneselearning.module_order.repository.OrderRepository;
 import com.japaneselearning.module_payment.dto.PaymentCreateReq;
 import com.japaneselearning.module_payment.enums.PaymentMethod;
 import com.japaneselearning.module_payment.gateway.PaymentGatewayRegistry;
+import com.japaneselearning.module_payment.gateway.PaymentWebhookPayload;
+import com.japaneselearning.module_payment.gateway.simulation.SimulationPaymentGateway;
 import com.japaneselearning.module_payment.repository.PaymentRepository;
 import com.japaneselearning.module_user.entity.User;
 import com.japaneselearning.module_user.repository.UserRepository;
@@ -29,6 +31,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -138,5 +141,61 @@ class PaymentSimulationProductionGuardTest {
                 .satisfies(ex -> assertThat(((AppException) ex).getErrorCode()).isEqualTo(ErrorCode.PAYMENT_SIMULATION_DISABLED));
 
         verify(paymentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Should reject generic webhook with SIMULATION method when simulationEnabled is false")
+    void handleGenericWebhook_SimulationDisabled_ThrowsException() {
+        ReflectionTestUtils.setField(paymentService, "simulationEnabled", false);
+        when(environment.getActiveProfiles()).thenReturn(new String[]{"dev"});
+
+        assertThatThrownBy(() -> paymentService.handleGenericWebhook(
+                PaymentMethod.SIMULATION,
+                Map.of("orderCode", "ORD-100"),
+                null,
+                null))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode()).isEqualTo(ErrorCode.PAYMENT_SIMULATION_DISABLED));
+
+        verifyNoInteractions(gatewayRegistry, orderRepository, paymentRepository);
+    }
+
+    @Test
+    @DisplayName("Should strictly reject generic webhook with SIMULATION method in 'prod' profile even if simulationEnabled is true")
+    void handleGenericWebhook_SimulationInProdProfile_StrictlyRejected() {
+        ReflectionTestUtils.setField(paymentService, "simulationEnabled", true);
+        when(environment.getActiveProfiles()).thenReturn(new String[]{"prod"});
+
+        assertThatThrownBy(() -> paymentService.handleGenericWebhook(
+                PaymentMethod.SIMULATION,
+                Map.of("orderCode", "ORD-100"),
+                null,
+                null))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode()).isEqualTo(ErrorCode.PAYMENT_SIMULATION_DISABLED));
+
+        verifyNoInteractions(gatewayRegistry, orderRepository, paymentRepository);
+    }
+
+    @Test
+    @DisplayName("SimulationPaymentGateway.processWebhook fails closed when simulation is disabled or in prod profile")
+    void simulationPaymentGateway_processWebhook_failsClosed() {
+        SimulationPaymentGateway gateway = new SimulationPaymentGateway();
+        gateway.setEnvironment(environment);
+        PaymentWebhookPayload payload = PaymentWebhookPayload.builder()
+                .params(Map.of("orderCode", "ORD-100"))
+                .build();
+
+        ReflectionTestUtils.setField(gateway, "simulationEnabled", false);
+        when(environment.getActiveProfiles()).thenReturn(new String[]{"dev"});
+        assertThatThrownBy(() -> gateway.processWebhook(payload))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode()).isEqualTo(ErrorCode.PAYMENT_SIMULATION_DISABLED));
+
+        ReflectionTestUtils.setField(gateway, "simulationEnabled", true);
+        when(environment.getActiveProfiles()).thenReturn(new String[]{"prod"});
+        assertThatThrownBy(() -> gateway.processWebhook(payload))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode()).isEqualTo(ErrorCode.PAYMENT_SIMULATION_DISABLED));
     }
 }

@@ -132,8 +132,8 @@ public class PaymentServiceImpl implements PaymentService {
 
     @Override
     public PaymentInitRes createPayment(PaymentCreateReq req) {
-        if (req.getPaymentMethod() == PaymentMethod.SIMULATION && (isProductionProfile() || !simulationEnabled)) {
-            throw new AppException(ErrorCode.PAYMENT_SIMULATION_DISABLED);
+        if (req.getPaymentMethod() == PaymentMethod.SIMULATION) {
+            ensureSimulationAllowed();
         }
 
         // Validate returnUrl against server-side allow-list before any DB lookup or gateway call
@@ -452,6 +452,10 @@ public class PaymentServiceImpl implements PaymentService {
     @Override
     @Transactional
     public PaymentRes handleGenericWebhook(PaymentMethod method, Map<String, String> params, String rawBody, String signature) {
+        if (method == PaymentMethod.SIMULATION) {
+            ensureSimulationAllowed();
+        }
+
         PaymentGateway gateway = gatewayRegistry.getGateway(method);
         PaymentWebhookPayload payload = PaymentWebhookPayload.builder()
                 .params(params)
@@ -533,9 +537,7 @@ public class PaymentServiceImpl implements PaymentService {
     @Override
     @Transactional
     public PaymentRes simulatePayment(Long orderId) {
-        if (isProductionProfile() || !simulationEnabled) {
-            throw new AppException(ErrorCode.PAYMENT_SIMULATION_DISABLED);
-        }
+        ensureSimulationAllowed();
 
         User currentUser = getCurrentUser();
 
@@ -657,6 +659,12 @@ public class PaymentServiceImpl implements PaymentService {
                             AuditOutcome.SUCCESS, Map.of("orderId", order.getId(), "courseTitle", course.getTitle() != null ? course.getTitle() : "", "userId", user.getId(), "type", "PAID_REACTIVATE"));
                 }
             }
+        }
+    }
+
+    private void ensureSimulationAllowed() {
+        if (isProductionProfile() || !simulationEnabled) {
+            throw new AppException(ErrorCode.PAYMENT_SIMULATION_DISABLED);
         }
     }
 
