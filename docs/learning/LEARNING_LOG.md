@@ -9228,3 +9228,37 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Không còn quét toàn bộ đơn hàng để tìm `PENDING` ở `CourseDetailPage.vue`
 - [x] Giữ tương thích ngược cho `OrderService.getMyOrders()` và `StudentService.getMyCourses()`
 - [x] Backend (40/40) + Frontend (54/54) + `vite build` pass 100%
+
+
+---
+
+### 23/12/2026 - Chặn Simulation Bypass trên Generic Payment Webhook (#558)
+
+### 1. Mục tiêu
+
+- Ngăn chặn caller chưa xác thực lợi dụng `POST /api/v1/payments/webhook?method=SIMULATION` để hoàn tất đơn hàng `PENDING` sang `PAID` khi đang chạy ở `prod` hoặc khi `app.payment.simulation-enabled=false`.
+- Áp dụng một chính sách server-side duy nhất cho mọi luồng simulation, giữ nguyên luồng VNPay webhook và chữ ký HMAC-SHA512.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`PaymentServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/service/PaymentServiceImpl.java): `ensureSimulationAllowed()` được dùng thống nhất cho `createPayment`, `simulatePayment`, và `handleGenericWebhook(PaymentMethod.SIMULATION, ...)`.
+- [`SimulationPaymentGateway`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/gateway/simulation/SimulationPaymentGateway.java): fail-closed nếu bị gọi trực tiếp khi `prod` hoặc `simulationEnabled=false`.
+- [`.trivyignore`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/.trivyignore): xử lý `CVE-2026-118028` (`tomcat-embed-core` `RewriteValve` không sử dụng).
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- `mvn test -Dtest=PaymentWebhookSecurityIT,PaymentControllerIT,PaymentSimulationProductionGuardTest,PaymentServiceImplTest` -> **31/31 passed**.
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] `POST /api/v1/payments/webhook?method=SIMULATION` bị chặn (`403`, code `5007`) khi `prod` hoặc `simulation-enabled=false`
+- [x] Đơn hàng `PENDING` không bị chuyển `PAID`, không tạo `Payment` hay `CourseEnrollment`
+- [x] Webhook `VNPAY` có chữ ký hợp lệ vẫn hoạt động bình thường
+- [x] Đã xử lý `CVE-2026-118028` trong `.trivyignore` và `docs/CI_SECURITY_AND_TESTING.md`
+- [x] Unit + Controller + Integration tests (31/31) pass 100%

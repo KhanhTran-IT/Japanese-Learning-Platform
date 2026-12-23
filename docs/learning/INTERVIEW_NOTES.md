@@ -7542,3 +7542,14 @@ Trả lời:
 Trả lời:
 - `GET /v1/orders/me` là API phân trang (mặc định `size = 10`). Nếu học viên có nhiều hơn 10 đơn hàng, đơn `PENDING` có thể nằm ở trang 1 hoặc trang 2, khiến `.find(...)` trên trang 0 bị miss.
 - Tạo endpoint chuyên biệt `GET /api/v1/orders/me/pending?courseId=` truy vấn trực tiếp trên DB theo `(userId, courseId, PENDING)` với `PageRequest.of(0, 1)` giải quyết triệt để cả hiệu năng lẫn tính đúng đắn và bảo mật ownership phía server.
+
+
+---
+
+## Payment Webhook Simulation Bypass Hardening (#558)
+
+#### Câu 1: Vì sao đã chặn `SIMULATION` ở `createPayment` và `simulatePayment` rồi mà vẫn có lỗ hổng nếu không chặn ở `handleGenericWebhook`?
+
+Trả lời:
+- `/api/v1/payments/webhook` được cấu hình `permitAll()` trong `SecurityConfig` để nhận callback từ cổng thanh toán bên ngoài.
+- Nếu `handleGenericWebhook` không chặn `method=SIMULATION`, kẻ tấn công không cần đăng nhập vẫn có thể gọi trực tiếp `POST /api/v1/payments/webhook?method=SIMULATION&orderCode=ORD-123` để kích hoạt `SimulationPaymentGateway.processWebhook` (vốn luôn trả về `signatureValid=true`, `SUCCESS`) và hoàn tất đơn hàng trên production.

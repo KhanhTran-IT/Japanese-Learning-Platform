@@ -12537,3 +12537,16 @@ Khi bảng xếp hạng hỗ trợ phân trang (`ORDER BY totalXp DESC, id ASC`)
    - Endpoint chuyên biệt `GET /api/v1/orders/me/pending?courseId=` truy vấn trực tiếp theo `(userId, courseId, OrderStatus.PENDING)` với `PageRequest.of(0, 1)`, đảm bảo O(1) và ép kiểm tra ownership + status phía server.
 2. **Vue `@click="fetchOrders()"` vs `@click="fetchOrders"`**:
    - Khi hàm `fetchOrders(page = currentPage.value)` nhận tham số mặc định, nếu gắn `@click="fetchOrders"` trong template, Vue sẽ truyền `PointerEvent` làm đối số `page`, gây lỗi `page=[object PointerEvent]` khi retry. Luôn gọi `@click="fetchOrders()"` để giữ đúng tham số mặc định.
+
+
+---
+
+## 278. Hardening Public Payment Webhooks Against Simulation Bypass 🟢
+
+### Khái niệm là gì?
+
+1. **Public Webhook Endpoint vs Authenticated Simulation Endpoint**:
+   - Endpoint `/api/v1/payments/webhook` bắt buộc phải `permitAll()` để các cổng thanh toán bên ngoài (như VNPay) gọi về, nhưng độ tin cậy phải dựa vào **xác thực chữ ký mật mã (HMAC-SHA512)** của từng nhà cung cấp.
+   - `SimulationPaymentGateway` không có chữ ký mật mã thật; nếu cho phép đi qua public webhook mà không kiểm tra `ensureSimulationAllowed()`, bất kỳ ai cũng có thể gửi `method=SIMULATION&orderCode=...` để giả mạo thanh toán thành công.
+2. **Single Server-Side Policy + Defense-in-Depth**:
+   - Tập trung điều kiện `isProductionProfile() || !simulationEnabled` vào một hàm `ensureSimulationAllowed()` duy nhất ở `PaymentServiceImpl` (chặn trước khi tra cứu gateway/DB) và lặp lại guard fail-closed ngay trong `SimulationPaymentGateway`.
