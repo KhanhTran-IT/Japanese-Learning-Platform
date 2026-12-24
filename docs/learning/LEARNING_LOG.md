@@ -9278,3 +9278,37 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Redis cache ngắn hạn với TTL `30s` và graceful fallback khi Redis lỗi
 - [x] Không có duplicate YAML key trong `application.yml`
 - [x] Unit + Integration (`Hibernate Statistics <= 4` SQL) + Authorization tests pass 100%
+
+
+---
+
+### 24/12/2026 - Xác thực số tiền Webhook & Chống Amount Tampering (#561)
+
+### 1. Mục tiêu
+
+- Bảo vệ `PaymentServiceImpl.handleGenericWebhook()` khỏi giả mạo hoặc sai lệch số tiền (`missing`, `<= 0`, thấp hơn, cao hơn `order.getFinalAmount()`), đảm bảo webhook bị từ chối không làm thay đổi `Order`, `Payment`, hay `CourseEnrollment`.
+- Đồng bộ hành vi kiểm tra số tiền giữa `handleGenericWebhook()` và `handleVnPayIpn()` bằng `BigDecimal.compareTo` (scale-insensitive).
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`PaymentServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/service/PaymentServiceImpl.java): `isWebhookAmountValid(webhookAmount, expectedAmount)` dùng `BigDecimal.compareTo(...) == 0` và kiểm tra `> 0`; `handleGenericWebhook()` ném `PAYMENT_AMOUNT_MISMATCH` (`5011`) trước khi chuyển `PAID`.
+- [`VnPayPaymentGateway`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/gateway/vnpay/VnPayPaymentGateway.java): trả `amount = null` khi thiếu hoặc parse lỗi `vnp_Amount` thay vì gán `BigDecimal.ZERO`.
+- [`.trivyignore`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/.trivyignore): xử lý `CVE-2026-59414` (unfixed trên Spring Boot `3.3.6`).
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- `PaymentServiceImplTest` (`16/16`), `PaymentWebhookSecurityIT` (`4/4`), `PaymentControllerIT` (`10/10`), `PaymentSimulationProductionGuardTest` (`6/6`), `VnPayPaymentIntegrationIT` (`8/8`) -> **44/44 passed**.
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Từ chối `null`, `<= 0`, số tiền thấp hơn/cao hơn bằng `PAYMENT_AMOUNT_MISMATCH` (`5011`)
+- [x] So sánh bằng `BigDecimal.compareTo` (khớp `500000.00` vs `500000`)
+- [x] Đồng bộ kiểm tra thiếu/`<= 0` giữa `handleGenericWebhook()` và `handleVnPayIpn()`
+- [x] Webhook bị từ chối không làm thay đổi `Order`, `Payment`, hoặc `CourseEnrollment`
+- [x] Tests cho valid scale, mismatch, missing, duplicate và concurrent callbacks pass 100%

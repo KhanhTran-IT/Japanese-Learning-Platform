@@ -4000,3 +4000,22 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 3. Bổ sung Redis cache ngắn hạn (`admin:dashboard:stats:v1`, TTL cấu hình `app.admin.dashboard.cache-ttl-seconds: 30`) tự fallback về DB khi Redis lỗi.
 4. Gộp `dashboard.cache-ttl-seconds` vào đúng block `app.admin` trong `application.yml` và kiểm tra duplicate-key trên toàn bộ file YAML.
 5. Bổ sung unit, integration (Hibernate Statistics $\le 4$ SQL statements), và authorization tests (`AdminAuthorizationIT`) -> **14/14 PASS** (và **33/33 PASS** khi chạy kèm `CourseRepositoryTest`).
+
+
+---
+
+### Bug #109: Missing Amount Verification in Generic Webhook & Trivy `CVE-2026-59414` (#561)
+
+- **Ngày phát hiện:** 24/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🔴 Critical (Security: `PaymentServiceImpl.handleGenericWebhook()` chưa kiểm tra `webhookResult.getAmount()` so với `order.getFinalAmount()` trước khi chuyển đơn hàng sang `PAID` và kích hoạt ghi danh; đồng thời `handleVnPayIpn()` bỏ qua kiểm tra khi `webhookResult.getAmount() == null` và `VnPayPaymentGateway` gán mặc định `BigDecimal.ZERO` khi thiếu/lỗi `vnp_Amount`; ngoài ra CI/CD Trivy báo `CVE-2026-59414` chưa có bản vá OSS trên Spring Boot `3.3.6`)
+- **Thành phần ảnh hưởng:**
+  - [`PaymentServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/service/PaymentServiceImpl.java), [`VnPayPaymentGateway.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/gateway/vnpay/VnPayPaymentGateway.java)
+  - [`PaymentServiceImplTest.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_payment/service/PaymentServiceImplTest.java), [`PaymentWebhookSecurityIT.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_payment/service/PaymentWebhookSecurityIT.java), [`VnPayPaymentIntegrationIT.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_payment/service/VnPayPaymentIntegrationIT.java)
+  - [`.trivyignore`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/.trivyignore), [`CI_SECURITY_AND_TESTING.md`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/docs/CI_SECURITY_AND_TESTING.md)
+
+**Cách fix:**
+1. Thêm helper dùng chung `isWebhookAmountValid(webhookAmount, expectedAmount)` trong `PaymentServiceImpl` sử dụng `BigDecimal.compareTo` (không phụ thuộc `scale`), từ chối `null`, $\le 0$, thấp hơn hoặc cao hơn `order.getFinalAmount()`.
+2. Áp dụng `isWebhookAmountValid` và guard `order.getStatus() != OrderStatus.PENDING` trong `handleGenericWebhook()` (ném `PAYMENT_AMOUNT_MISMATCH` / `5011`), đồng thời đồng bộ `handleVnPayIpn()` trả `"04", "Invalid Amount"` khi thiếu/`<= 0` và sửa `VnPayPaymentGateway` trả `null` khi thiếu/lỗi `vnp_Amount`.
+3. Bổ sung unit tests và integration tests (sai số tiền, thiếu số tiền, khác scale, duplicate & concurrent callbacks) -> **44/44 PASS**.
+4. Ghi nhận và suppress `CVE-2026-59414` (unfixed Spring Boot `3.3.6`) trong `.trivyignore` và `docs/CI_SECURITY_AND_TESTING.md`.
