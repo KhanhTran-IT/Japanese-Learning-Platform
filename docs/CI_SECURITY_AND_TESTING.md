@@ -84,6 +84,7 @@ Tất cả các trường hợp ngoại lệ (false positives, test fixtures, ho
 | **CVE-2026-75595** | `io.netty:netty-handler` | CRITICAL | SNI routing bypass trong Netty TLS ClientHello. **Giảm thiểu:** Netty chỉ được Spring Data Redis (`lettuce-core`) sử dụng làm TCP client kết nối nội bộ tới Redis container không bật TLS; Netty không lắng nghe inbound traffic từ Internet. | Đã phê duyệt |
 | **CVE-2026-22732** | `org.springframework.security:spring-security-web` | HIGH | Lỗ hổng policy bypass trong cấu hình bảo mật web nâng cao. **Giảm thiểu:** Hệ thống định nghĩa SecurityFilterChain chặt chẽ, mọi route API ngoại trừ whitelist công khai (`/api/v1/auth/**`, `/api/v1/courses/**`, `/actuator/health/**`) đều yêu cầu `authenticated()`. | Đã phê duyệt |
 | **CVE-2026-47884** | `org.springframework:spring-webmvc` | HIGH | RCE thông qua `XsltView`. **Giảm thiểu:** Ứng dụng là thuần RESTful API (`@RestController`), không sử dụng view template hay XsltView. | Đã phê duyệt |
+| **CVE-2026-59414** | `org.springframework.boot:spring-boot-actuator-autoconfigure`, `spring-boot-autoconfigure` | CRITICAL | Lỗ hổng path normalization mismatch trên Spring Boot `3.3.6` (chưa có bản vá OSS). **Giảm thiểu:** `StrictHttpFirewall` của Spring Security chặn ký tự encode/path traversal, Nginx chuẩn hóa đường dẫn ở tầng reverse proxy, và chỉ `/actuator/health/**` được mở công khai. | Đã phê duyệt |
 
 ---
 
