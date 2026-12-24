@@ -17,10 +17,13 @@ import com.japaneselearning.module_payment.dto.PaymentRes;
 import com.japaneselearning.module_payment.entity.Payment;
 import com.japaneselearning.module_payment.enums.PaymentMethod;
 import com.japaneselearning.module_payment.enums.PaymentStatus;
+import com.japaneselearning.module_payment.gateway.PaymentEventStatus;
 import com.japaneselearning.module_payment.gateway.PaymentGateway;
 import com.japaneselearning.module_payment.gateway.PaymentGatewayRegistry;
 import com.japaneselearning.module_payment.gateway.PaymentInitCommand;
 import com.japaneselearning.module_payment.gateway.PaymentInitResult;
+import com.japaneselearning.module_payment.gateway.PaymentWebhookPayload;
+import com.japaneselearning.module_payment.gateway.PaymentWebhookResult;
 import com.japaneselearning.module_payment.repository.PaymentRepository;
 import com.japaneselearning.module_user.entity.User;
 import com.japaneselearning.module_user.repository.UserRepository;
@@ -482,5 +485,97 @@ class PaymentServiceImplTest {
         }
 
         verifyNoInteractions(orderRepository, paymentRepository, gatewayRegistry);
+    }
+
+    @Test
+    @DisplayName("handleGenericWebhook: Chấp nhận số tiền khớp theo BigDecimal.compareTo (khác scale 500000.00 vs 500000)")
+    void handleGenericWebhook_ValidAmountDifferentScale_Succeeds() {
+        PaymentGateway gateway = mock(PaymentGateway.class);
+        when(gatewayRegistry.getGateway(PaymentMethod.VNPAY)).thenReturn(gateway);
+        when(gateway.processWebhook(any(PaymentWebhookPayload.class))).thenReturn(PaymentWebhookResult.builder()
+                .signatureValid(true)
+                .eventStatus(PaymentEventStatus.SUCCESS)
+                .orderCode(pendingOrder.getOrderCode())
+                .transactionCode("VNP-TXN-SCALE")
+                .amount(new BigDecimal("500000.00"))
+                .rawResponse("ok")
+                .build());
+        when(orderRepository.findByOrderCodeForUpdate(pendingOrder.getOrderCode())).thenReturn(Optional.of(pendingOrder));
+        when(paymentRepository.save(any(Payment.class))).thenAnswer(inv -> {
+            Payment p = inv.getArgument(0);
+            p.setId(99L);
+            return p;
+        });
+        when(enrollmentRepository.findByUserIdAndCourseId(student.getId(), paidCourse.getId())).thenReturn(Optional.empty());
+
+        PaymentRes res = paymentService.handleGenericWebhook(PaymentMethod.VNPAY, java.util.Map.of(), null, null);
+
+        assertThat(res.getOrderStatus()).isEqualTo(OrderStatus.PAID);
+        assertThat(res.getStatus()).isEqualTo(PaymentStatus.SUCCESS);
+        verify(orderRepository).save(pendingOrder);
+        verify(enrollmentRepository).saveAndFlush(any(CourseEnrollment.class));
+    }
+
+    @Test
+    @DisplayName("handleGenericWebhook: Từ chối missing, zero, negative, lower, và higher amount bằng PAYMENT_AMOUNT_MISMATCH")
+    void handleGenericWebhook_InvalidOrMismatchedAmounts_RejectedWithoutMutation() {
+        PaymentGateway gateway = mock(PaymentGateway.class);
+        when(gatewayRegistry.getGateway(PaymentMethod.VNPAY)).thenReturn(gateway);
+        when(orderRepository.findByOrderCodeForUpdate(pendingOrder.getOrderCode())).thenReturn(Optional.of(pendingOrder));
+
+        for (BigDecimal badAmount : new BigDecimal[]{
+                null,
+                BigDecimal.ZERO,
+                BigDecimal.valueOf(-1000),
+                BigDecimal.valueOf(499999),
+                BigDecimal.valueOf(500001)
+        }) {
+            when(gateway.processWebhook(any(PaymentWebhookPayload.class))).thenReturn(PaymentWebhookResult.builder()
+                    .signatureValid(true)
+                    .eventStatus(PaymentEventStatus.SUCCESS)
+                    .orderCode(pendingOrder.getOrderCode())
+                    .transactionCode("VNP-TXN-BAD")
+                    .amount(badAmount)
+                    .rawResponse("bad")
+                    .build());
+
+            assertThatThrownBy(() -> paymentService.handleGenericWebhook(PaymentMethod.VNPAY, java.util.Map.of(), null, null))
+                    .isInstanceOf(AppException.class)
+                    .satisfies(ex -> assertThat(((AppException) ex).getErrorCode()).isEqualTo(ErrorCode.PAYMENT_AMOUNT_MISMATCH));
+        }
+
+        assertThat(pendingOrder.getStatus()).isEqualTo(OrderStatus.PENDING);
+        verify(orderRepository, never()).save(any());
+        verify(paymentRepository, never()).save(any());
+        verify(paymentRepository, never()).clearPendingOrderId(any());
+        verifyNoInteractions(enrollmentRepository);
+    }
+
+    @Test
+    @DisplayName("handleVnPayIpn: Từ chối missing hoặc zero amount với mã 04 Invalid Amount")
+    void handleVnPayIpn_MissingOrZeroAmount_ReturnsInvalidAmount() {
+        PaymentGateway gateway = mock(PaymentGateway.class);
+        when(gatewayRegistry.getGateway(PaymentMethod.VNPAY)).thenReturn(gateway);
+        when(orderRepository.findByOrderCodeForUpdate(pendingOrder.getOrderCode())).thenReturn(Optional.of(pendingOrder));
+
+        for (BigDecimal badAmount : new BigDecimal[]{null, BigDecimal.ZERO}) {
+            when(gateway.processWebhook(any(PaymentWebhookPayload.class))).thenReturn(PaymentWebhookResult.builder()
+                    .signatureValid(true)
+                    .eventStatus(PaymentEventStatus.SUCCESS)
+                    .orderCode(pendingOrder.getOrderCode())
+                    .transactionCode("VNP-TXN-MISSING")
+                    .amount(badAmount)
+                    .responseCode("00")
+                    .rawResponse("missing")
+                    .build());
+
+            var res = paymentService.handleVnPayIpn(java.util.Map.of("vnp_TxnRef", pendingOrder.getOrderCode()));
+            assertThat(res.getRspCode()).isEqualTo("04");
+            assertThat(res.getMessage()).isEqualTo("Invalid Amount");
+        }
+
+        assertThat(pendingOrder.getStatus()).isEqualTo(OrderStatus.PENDING);
+        verify(orderRepository, never()).save(any());
+        verify(paymentRepository, never()).save(any());
     }
 }

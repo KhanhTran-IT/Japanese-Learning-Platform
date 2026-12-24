@@ -31,8 +31,14 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.math.BigDecimal;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -169,6 +175,106 @@ class PaymentWebhookSecurityIT {
                 .isPresent()
                 .get()
                 .satisfies(e -> assertThat(e.getStatus()).isEqualTo(EnrollmentStatus.ACTIVE));
+    }
+
+    @Test
+    @DisplayName("Generic webhook rejects lower, higher, and missing amount without mutating order, payment, or enrollment")
+    void genericWebhook_AmountMismatchOrMissing_RejectedWithoutMutation() throws Exception {
+        Order pendingOrder = createPendingOrder("ORD-VNPAY-TAMPER-001", BigDecimal.valueOf(400000));
+
+        // Lower amount (100,000 VND)
+        performSignedVnPayWebhook(pendingOrder.getOrderCode(), "10000000", "VNP-TAMPER-LOW")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(5011));
+
+        // Higher amount (900,000 VND)
+        performSignedVnPayWebhook(pendingOrder.getOrderCode(), "90000000", "VNP-TAMPER-HIGH")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(5011));
+
+        // Missing vnp_Amount
+        performSignedVnPayWebhook(pendingOrder.getOrderCode(), null, "VNP-TAMPER-MISS")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(5011));
+
+        Order reloadedOrder = orderRepository.findById(pendingOrder.getId()).orElseThrow();
+        assertThat(reloadedOrder.getStatus()).isEqualTo(OrderStatus.PENDING);
+        assertThat(paymentRepository.findByOrderId(pendingOrder.getId())).isEmpty();
+        assertThat(enrollmentRepository.findByUserIdAndCourseId(student.getId(), paidCourse.getId())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Generic webhook handles duplicate and concurrent callbacks idempotently without double enrollment")
+    void genericWebhook_DuplicateAndConcurrentCallbacks_AreIdempotent() throws Exception {
+        Order pendingOrder = createPendingOrder("ORD-VNPAY-CONC-001", BigDecimal.valueOf(400000));
+
+        int threads = 4;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch startLatch = new CountDownLatch(1);
+        List<Future<Integer>> futures = new ArrayList<>();
+
+        for (int i = 0; i < threads; i++) {
+            final int idx = i;
+            futures.add(pool.submit(() -> {
+                startLatch.await();
+                return performSignedVnPayWebhook(pendingOrder.getOrderCode(), "40000000", "VNP-CONC-" + idx)
+                        .andReturn()
+                        .getResponse()
+                        .getStatus();
+            }));
+        }
+
+        startLatch.countDown();
+        for (Future<Integer> future : futures) {
+            assertThat(future.get()).isEqualTo(200);
+        }
+        pool.shutdown();
+
+        // Explicit sequential duplicate callback
+        performSignedVnPayWebhook(pendingOrder.getOrderCode(), "40000000", "VNP-CONC-DUP")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.orderStatus").value("PAID"));
+
+        assertThat(orderRepository.findById(pendingOrder.getId()).orElseThrow().getStatus()).isEqualTo(OrderStatus.PAID);
+        assertThat(paymentRepository.findByOrderId(pendingOrder.getId())).hasSize(1);
+        assertThat(enrollmentRepository.findByUserId(student.getId())).hasSize(1);
+        assertThat(courseRepository.findById(paidCourse.getId()).orElseThrow().getTotalStudents()).isEqualTo(1);
+    }
+
+    private org.springframework.test.web.servlet.ResultActions performSignedVnPayWebhook(
+            String orderCode, String vnpAmount, String transactionNo) throws Exception {
+        Map<String, String> vnpParams = new TreeMap<>();
+        if (vnpAmount != null) {
+            vnpParams.put("vnp_Amount", vnpAmount);
+        }
+        vnpParams.put("vnp_BankCode", "NCB");
+        vnpParams.put("vnp_Command", "pay");
+        vnpParams.put("vnp_CurrCode", "VND");
+        vnpParams.put("vnp_OrderInfo", "Thanh toan don hang " + orderCode);
+        vnpParams.put("vnp_PayDate", "20261224083000");
+        vnpParams.put("vnp_ResponseCode", "00");
+        vnpParams.put("vnp_TmnCode", vnPayProperties.getTmnCode());
+        vnpParams.put("vnp_TransactionNo", transactionNo);
+        vnpParams.put("vnp_TransactionStatus", "00");
+        vnpParams.put("vnp_TxnRef", orderCode);
+        vnpParams.put("vnp_Version", "2.1.0");
+
+        StringBuilder hashData = new StringBuilder();
+        for (Map.Entry<String, String> entry : vnpParams.entrySet()) {
+            if (hashData.length() > 0) {
+                hashData.append('&');
+            }
+            hashData.append(entry.getKey())
+                    .append('=')
+                    .append(URLEncoder.encode(entry.getValue(), StandardCharsets.US_ASCII));
+        }
+        vnpParams.put("vnp_SecureHash", VnPayPaymentGateway.hmacSHA512(vnPayProperties.getHashSecret(), hashData.toString()));
+
+        var requestBuilder = post("/api/v1/payments/webhook");
+        for (Map.Entry<String, String> entry : vnpParams.entrySet()) {
+            requestBuilder.param(entry.getKey(), entry.getValue());
+        }
+        return mockMvc.perform(requestBuilder);
     }
 
     private Order createPendingOrder(String orderCode, BigDecimal amount) {
