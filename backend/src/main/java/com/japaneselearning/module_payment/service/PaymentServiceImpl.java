@@ -329,10 +329,9 @@ public class PaymentServiceImpl implements PaymentService {
 
         Order order = orderOpt.get();
 
-        // Amount verification: compare webhook amount with order amount
-        if (webhookResult.getAmount() != null &&
-                webhookResult.getAmount().compareTo(order.getFinalAmount()) != 0) {
-            log.error("VNPay IPN amount mismatch: expected {}, received {}",
+        // Amount verification: compare webhook amount with order amount using scale-insensitive compareTo
+        if (!isWebhookAmountValid(webhookResult.getAmount(), order.getFinalAmount())) {
+            log.error("VNPay IPN amount invalid/mismatch: expected {}, received {}",
                     order.getFinalAmount(), webhookResult.getAmount());
             return new VnPayIpnResponse("04", "Invalid Amount");
         }
@@ -479,11 +478,21 @@ public class PaymentServiceImpl implements PaymentService {
         Order order = orderRepository.findByOrderCodeForUpdate(orderCode)
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
 
+        if (!isWebhookAmountValid(webhookResult.getAmount(), order.getFinalAmount())) {
+            log.error("Generic webhook amount invalid/mismatch for order {}: expected {}, received {}",
+                    orderCode, order.getFinalAmount(), webhookResult.getAmount());
+            throw new AppException(ErrorCode.PAYMENT_AMOUNT_MISMATCH);
+        }
+
         if (order.getStatus() == OrderStatus.PAID) {
             Payment existingPayment = paymentRepository
                     .findFirstByOrderIdAndStatusOrderByCreatedAtDesc(order.getId(), PaymentStatus.SUCCESS)
                     .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_NOT_FOUND));
             return mapToPaymentRes(existingPayment, order);
+        }
+
+        if (order.getStatus() != OrderStatus.PENDING) {
+            throw new AppException(ErrorCode.ORDER_INVALID_STATUS);
         }
 
         if (webhookResult.getEventStatus() == PaymentEventStatus.SUCCESS) {
@@ -660,6 +669,16 @@ public class PaymentServiceImpl implements PaymentService {
                 }
             }
         }
+    }
+
+    private boolean isWebhookAmountValid(BigDecimal webhookAmount, BigDecimal expectedAmount) {
+        if (webhookAmount == null || expectedAmount == null) {
+            return false;
+        }
+        if (webhookAmount.compareTo(BigDecimal.ZERO) <= 0 || expectedAmount.compareTo(BigDecimal.ZERO) <= 0) {
+            return false;
+        }
+        return webhookAmount.compareTo(expectedAmount) == 0;
     }
 
     private void ensureSimulationAllowed() {

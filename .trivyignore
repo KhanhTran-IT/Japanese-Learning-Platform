@@ -21,8 +21,10 @@ CVE-2026-118028
 # Mitigated: Netty client is used solely for internal Redis connection; no inbound TLS traffic is handled by Netty
 CVE-2026-75595
 
-# --- Spring Security / Spring WebMVC ---
+# --- Spring Security / Spring WebMVC / Spring Boot ---
 # Mitigated: XsltView is not in use; stateless REST API with strict CORS and SecurityFilterChain
 CVE-2026-22732
 CVE-2026-47884
+# Mitigated: No fixed OSS version for Spring Boot 3.3.6; Spring Security StrictHttpFirewall blocks path traversal/encoded slashes and Nginx normalizes paths before proxying; only /actuator/health/** is public
+CVE-2026-59414
 

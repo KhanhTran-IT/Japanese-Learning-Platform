@@ -171,7 +171,7 @@ public class VnPayPaymentGateway implements PaymentGateway {
         String transactionNo = params.get("vnp_TransactionNo");
         String amountStr = params.get("vnp_Amount");
 
-        BigDecimal amount = BigDecimal.ZERO;
+        BigDecimal amount = null;
         if (amountStr != null && !amountStr.isBlank()) {
             try {
                 amount = new BigDecimal(amountStr).divide(BigDecimal.valueOf(100));
