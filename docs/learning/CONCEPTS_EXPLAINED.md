@@ -12560,3 +12560,16 @@ Khi bảng xếp hạng hỗ trợ phân trang (`ORDER BY totalXp DESC, id ASC`)
 2. **Scalar Aggregate Subquery + Short-Lived Redis Cache**:
    - Gộp 4 phép đếm độc lập thành 1 câu SQL `SELECT (SELECT COUNT(*) FROM users) ...` giảm round-trip DB.
    - Kết hợp Redis cache ngắn hạn (`TTL = 30s`) cho dữ liệu thống kê tổng hợp (không chứa dữ liệu riêng tư theo user) giúp hấp thụ burst traffic mà vẫn tự fallback về DB nếu Redis mất kết nối.
+
+
+---
+
+## 279. Scale-Insensitive Payment Amount Verification (`BigDecimal.compareTo`) 🟢
+
+### Khái niệm là gì?
+
+1. **Vì sao dùng `BigDecimal.compareTo` thay cho `equals()`?**
+   - `BigDecimal.equals()` so sánh cả **giá trị lẫn `scale`**: `new BigDecimal("500000.00").equals(new BigDecimal("500000"))` trả về `false` vì `scale` khác nhau (`2` vs `0`).
+   - `BigDecimal.compareTo()` chỉ so sánh giá trị số học, trả về `0` cho cả `"500000.00"` và `"500000"`, tránh false-negative khi parser từ cổng thanh toán hoặc DB có `scale` khác nhau.
+2. **Fail-Closed khi thiếu hoặc sai số tiền**:
+   - Không bao giờ bỏ qua kiểm tra khi `webhookResult.getAmount() == null`, và không gán giá trị mặc định `BigDecimal.ZERO` khi parse lỗi. Mọi webhook thiếu, `<= 0`, hoặc lệch số tiền đều phải bị từ chối trước khi ghi `Order`/`Payment`/`CourseEnrollment`.

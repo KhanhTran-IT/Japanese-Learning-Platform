@@ -7560,3 +7560,14 @@ Trả lời:
 Trả lời:
 - Vì `roles` là quan hệ `@ManyToMany` (collection). Khi kết hợp `JOIN FETCH` / `@EntityGraph` trên collection với phân trang (`Top 5` / `Pageable`), Hibernate không thể đẩy `LIMIT 5` xuống SQL mà phải tải toàn bộ kết quả vào bộ nhớ JVM rồi mới cắt (`HHH90003004`), gây tốn RAM và chậm dần theo kích thước bảng.
 - Tách thành 2 bước: (1) query projection `findRecentUserSummaries(PageRequest.of(0, 5))` có `ORDER BY createdAt DESC, id DESC` (dùng index `V29`), và (2) query batch `findRoleNamesByUserIds(userIds)` cho tối đa 5 user vừa lấy.
+
+
+---
+
+## Payment Webhook Amount Verification (#561)
+
+#### Câu 1: Trong Java, vì sao kiểm tra số tiền thanh toán bằng `BigDecimal.equals()` có thể gây lỗi và cần dùng `compareTo()`?
+
+Trả lời:
+- `BigDecimal.equals()` kiểm tra cả giá trị và `scale` (`500000.00` khác `500000` theo `equals()`). Nếu cột DB là `DECIMAL(12,2)` trả về `500000.00` trong khi gateway parse ra `500000` (`scale = 0`), `equals()` sẽ báo sai số tiền dù giá trị bằng nhau.
+- `BigDecimal.compareTo(expected) == 0` so sánh thuần giá trị số học, kết hợp kiểm tra `!= null` và `> 0` để chặn hoàn toàn amount tampering và thiếu trường `amount`.
