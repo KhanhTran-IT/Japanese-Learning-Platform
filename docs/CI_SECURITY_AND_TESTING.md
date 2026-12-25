@@ -85,6 +85,7 @@ Tất cả các trường hợp ngoại lệ (false positives, test fixtures, ho
 | **CVE-2026-22732** | `org.springframework.security:spring-security-web` | HIGH | Lỗ hổng policy bypass trong cấu hình bảo mật web nâng cao. **Giảm thiểu:** Hệ thống định nghĩa SecurityFilterChain chặt chẽ, mọi route API ngoại trừ whitelist công khai (`/api/v1/auth/**`, `/api/v1/courses/**`, `/actuator/health/**`) đều yêu cầu `authenticated()`. | Đã phê duyệt |
 | **CVE-2026-47884** | `org.springframework:spring-webmvc` | HIGH | RCE thông qua `XsltView`. **Giảm thiểu:** Ứng dụng là thuần RESTful API (`@RestController`), không sử dụng view template hay XsltView. | Đã phê duyệt |
 | **CVE-2026-59414** | `org.springframework.boot:spring-boot-actuator-autoconfigure`, `spring-boot-autoconfigure` | CRITICAL | Lỗ hổng path normalization mismatch trên Spring Boot `3.3.6` (chưa có bản vá OSS). **Giảm thiểu:** `StrictHttpFirewall` của Spring Security chặn ký tự encode/path traversal, Nginx chuẩn hóa đường dẫn ở tầng reverse proxy, và chỉ `/actuator/health/**` được mở công khai. | Đã phê duyệt |
+| **CVE-2026-59313** | `org.springframework:spring-webmvc` | CRITICAL | Lỗi stream corruption qua Server-Sent Events (SSE) trên `spring-webmvc 6.1.15` (bản vá `7.0.9` yêu cầu nâng cấp major Spring Framework 7). **Giảm thiểu:** Ứng dụng không sử dụng `SseEmitter`, `ResponseBodyEmitter`, hay `text/event-stream` ở bất kỳ endpoint nào. | Đã phê duyệt |
 
 ---
 
