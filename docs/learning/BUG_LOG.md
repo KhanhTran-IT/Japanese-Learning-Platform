@@ -4019,3 +4019,23 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 2. Áp dụng `isWebhookAmountValid` và guard `order.getStatus() != OrderStatus.PENDING` trong `handleGenericWebhook()` (ném `PAYMENT_AMOUNT_MISMATCH` / `5011`), đồng thời đồng bộ `handleVnPayIpn()` trả `"04", "Invalid Amount"` khi thiếu/`<= 0` và sửa `VnPayPaymentGateway` trả `null` khi thiếu/lỗi `vnp_Amount`.
 3. Bổ sung unit tests và integration tests (sai số tiền, thiếu số tiền, khác scale, duplicate & concurrent callbacks) -> **44/44 PASS**.
 4. Ghi nhận và suppress `CVE-2026-59414` (unfixed Spring Boot `3.3.6`) trong `.trivyignore` và `docs/CI_SECURITY_AND_TESTING.md`.
+
+
+---
+
+### Bug #110: Unbounded Enrolled Learning Curriculum Payload & Trivy `CVE-2026-59313` (#564)
+
+- **Ngày phát hiện:** 25/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟡 Medium (Performance & CI Security: `LearningServiceImpl.getLessonCurriculum()` tải toàn bộ danh sách section, lesson, và `LessonProgress` của cả khóa học trong 1 response không giới hạn; ngoài ra CI/CD Trivy phát hiện `CVE-2026-59313` trên `spring-webmvc:6.1.15` liên quan đến Server-Sent Events không sử dụng)
+- **Thành phần ảnh hưởng:**
+  - [`LearningController.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_learning/controller/LearningController.java), [`LearningServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_learning/service/LearningServiceImpl.java), [`CurriculumCacheService.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/service/CurriculumCacheService.java)
+  - [`LessonRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/LessonRepository.java), [`LessonProgressRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_learning/repository/LessonProgressRepository.java)
+  - [`LearningCurriculumSidebar.vue`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/components/lesson/LearningCurriculumSidebar.vue), [`LessonLearningPage.vue`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/student/LessonLearningPage.vue), [`learning.service.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/learning.service.js)
+  - [`.trivyignore`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/.trivyignore), [`CI_SECURITY_AND_TESTING.md`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/docs/CI_SECURITY_AND_TESTING.md)
+
+**Cách fix:**
+1. Phân trang `GET /api/v1/lessons/{id}/curriculum?page=&size=` (`size` mặc định `50`, tối đa `100`, tự động tính trang chứa bài học hiện tại khi bỏ trống `page`) kèm `currentPage`, `pageSize`, `totalPages`, `totalElements`.
+2. Dùng truy vấn 1 dòng `findPreviousPublishedLessonIds` / `findNextPublishedLessonIds` để giữ điều hướng Trước/Sau xuyên section và `findProgressSummariesByUserIdAndLessonIds` chỉ lấy tiến độ cho các bài trên trang hiện tại.
+3. Cache metadata khóa học đã publish theo version (`CurriculumCacheService`: key `learning:curriculum:page:{courseId}:v{ver}:p{page}:s{size}`, TTL `300s`), tuyệt đối không cache tiến độ cá nhân, và tăng version khi cập nhật course/section/lesson.
+4. Cập nhật `LearningCurriculumSidebar.vue` & `LessonLearningPage.vue` với phân trang Trước/Sau và nút `Thử lại`; kiểm thử Backend (`13/13 PASS`), Frontend (`15/15 PASS`, `vite build PASS`) và suppress `CVE-2026-59313` (không dùng SSE).
