@@ -7571,3 +7571,16 @@ Trả lời:
 Trả lời:
 - `BigDecimal.equals()` kiểm tra cả giá trị và `scale` (`500000.00` khác `500000` theo `equals()`). Nếu cột DB là `DECIMAL(12,2)` trả về `500000.00` trong khi gateway parse ra `500000` (`scale = 0`), `equals()` sẽ báo sai số tiền dù giá trị bằng nhau.
 - `BigDecimal.compareTo(expected) == 0` so sánh thuần giá trị số học, kết hợp kiểm tra `!= null` và `> 0` để chặn hoàn toàn amount tampering và thiếu trường `amount`.
+
+
+---
+
+## Bounded Enrolled Learning Curriculum (#564)
+
+#### Câu 1: Khi phân trang chương trình học (`page`, `size`), làm sao vẫn biết chính xác `previousLessonId` và `nextLessonId` ở trang trước/sau hoặc khác section mà không phải tải toàn bộ khóa học?
+
+Trả lời:
+- Ta dùng 2 truy vấn mục tiêu với `PageRequest.of(0, 1)` dựa trên tuple thứ tự `(section.sortOrder, section.id, lesson.sortOrder, lesson.id)`:
+  - `findPreviousPublishedLessonIds`: lọc các bài có tuple nhỏ hơn bài hiện tại, sắp xếp giảm dần và lấy 1 dòng đầu.
+  - `findNextPublishedLessonIds`: lọc các bài có tuple lớn hơn bài hiện tại, sắp xếp tăng dần và lấy 1 dòng đầu.
+- Khi client không truyền `page`, dùng thêm 1 scalar `COUNT` (`countPublishedLessonsBefore / size`) để tự mở đúng trang chứa bài học hiện tại.

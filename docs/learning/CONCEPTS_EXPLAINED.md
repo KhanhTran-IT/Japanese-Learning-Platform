@@ -12573,3 +12573,17 @@ Khi bảng xếp hạng hỗ trợ phân trang (`ORDER BY totalXp DESC, id ASC`)
    - `BigDecimal.compareTo()` chỉ so sánh giá trị số học, trả về `0` cho cả `"500000.00"` và `"500000"`, tránh false-negative khi parser từ cổng thanh toán hoặc DB có `scale` khác nhau.
 2. **Fail-Closed khi thiếu hoặc sai số tiền**:
    - Không bao giờ bỏ qua kiểm tra khi `webhookResult.getAmount() == null`, và không gán giá trị mặc định `BigDecimal.ZERO` khi parse lỗi. Mọi webhook thiếu, `<= 0`, hoặc lệch số tiền đều phải bị từ chối trước khi ghi `Order`/`Payment`/`CourseEnrollment`.
+
+
+---
+
+## 280. Bounded Curriculum Pagination & Versioned Course-Level Cache 🟢
+
+### Khái niệm là gì?
+
+1. **Tách Shared Course Metadata khỏi User-Specific Progress**:
+   - Cấu trúc khóa học đã publish (danh sách chương, tên bài học, thời lượng, thứ tự) là dữ liệu dùng chung cho mọi học viên -> phù hợp cache theo `courseId` và phân trang (`page`, `size`).
+   - Tiến độ học (`isCompleted`, `watchedPercent`) và quyền truy cập (`CourseEnrollment`) là dữ liệu riêng của từng học viên -> **luôn truy vấn live** chỉ cho danh sách `lessonIds` của trang hiện tại (`WHERE user_id = :uid AND lesson_id IN :ids`), không bao giờ đặt trong cache dùng chung.
+2. **Versioned Cache Key Invalidation (`INCR`)**:
+   - Thay vì dùng `KEYS`/`SCAN` để xóa nhiều key phân trang `p0`, `p1`, `p2`... khi giáo viên/admin chỉnh sửa khóa học, ta lưu một số nguyên `learning:curriculum:ver:{courseId}` và nhúng `:v{ver}` vào key từng trang.
+   - Khi có thay đổi cấu trúc/trạng thái/thứ tự, chỉ cần 1 lệnh Redis `INCR` là toàn bộ cache cũ của khóa học đó lập tức hết hiệu lực trên mọi instance.

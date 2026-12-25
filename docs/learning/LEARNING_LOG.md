@@ -9312,3 +9312,38 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Đồng bộ kiểm tra thiếu/`<= 0` giữa `handleGenericWebhook()` và `handleVnPayIpn()`
 - [x] Webhook bị từ chối không làm thay đổi `Order`, `Payment`, hoặc `CourseEnrollment`
 - [x] Tests cho valid scale, mismatch, missing, duplicate và concurrent callbacks pass 100%
+
+
+---
+
+### 25/12/2026 - Phân trang Curriculum Học tập & Versioned Course Cache (#564)
+
+### 1. Mục tiêu
+
+- Thay thế response chương trình học không giới hạn trong `LearningServiceImpl.getLessonCurriculum()` bằng API phân trang giới hạn (`page`, `size`) phục vụ khóa học hàng trăm/nghìn bài, vẫn giữ nguyên điều hướng Trước/Sau xuyên section.
+- Cache metadata khóa học đã publish theo version trong Redis, không cache tiến độ từng học viên dưới key dùng chung, và tự động invalidate khi course/section/lesson thay đổi.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`LearningServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_learning/service/LearningServiceImpl.java) & [`LessonRepository`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/LessonRepository.java): kết hợp `findPublishedCurriculumLessonPageByCourseId`, `findPreviousPublishedLessonIds` / `findNextPublishedLessonIds` (1 dòng), `countPublishedLessonsBefore`, và `findProgressSummariesByUserIdAndLessonIds`.
+- [`CurriculumCacheService`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/service/CurriculumCacheService.java): cache trang metadata theo `learning:curriculum:ver:{courseId}` (TTL `300s`) và `evictCourseCurriculum` từ `CourseAdminServiceImpl`, `SectionAdminServiceImpl`, `LessonAdminServiceImpl`.
+- [`LearningCurriculumSidebar.vue`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/components/lesson/LearningCurriculumSidebar.vue) & [`LessonLearningPage.vue`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/student/LessonLearningPage.vue): phân trang Trước/Sau và trạng thái loading/empty/error/retry.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- Backend: `mvn test -Dtest=LearningServiceImplTest,LearningCurriculumPerformanceAndCorrectnessIT,CurriculumCacheServiceTest,LessonProgressIT` -> **13/13 passed**.
+- Frontend: `npx vitest run` (`learning.service.spec.js`, `LearningCurriculumSidebar.spec.js`, `LessonLearningPage.spec.js`) -> **15/15 passed**; `npm run build` thành công.
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] `GET /api/v1/lessons/{id}/curriculum?page=&size=` giới hạn payload (`<= 100` bài/trang) và tự định vị trang của bài đang học
+- [x] Điều hướng `previousLessonId` / `nextLessonId` chính xác xuyên ranh giới section bằng query 1 dòng
+- [x] Chỉ cache metadata cấp khóa học theo version, không cache tiến độ cá nhân dưới key chung
+- [x] Frontend hỗ trợ phân trang, loading, empty, error và retry
+- [x] Backend (13/13) + Frontend (15/15) + `vite build` pass 100%
