@@ -25,6 +25,8 @@ CVE-2026-75595
 # Mitigated: XsltView is not in use; stateless REST API with strict CORS and SecurityFilterChain
 CVE-2026-22732
 CVE-2026-47884
+# Mitigated: Server-Sent Events (SSE / SseEmitter / ResponseBodyEmitter) are not used anywhere in the application; fixed version 7.0.9 requires major Spring Framework 7 upgrade
+CVE-2026-59313
 # Mitigated: No fixed OSS version for Spring Boot 3.3.6; Spring Security StrictHttpFirewall blocks path traversal/encoded slashes and Nginx normalizes paths before proxying; only /actuator/health/** is public
 CVE-2026-59414
 

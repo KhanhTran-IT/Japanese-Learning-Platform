@@ -42,12 +42,13 @@ export const LearningService = {
   },
 
   /**
-   * Lấy cây chương trình học để hiển thị curriculum sidebar
+   * Lấy cây chương trình học phân trang để hiển thị curriculum sidebar
    * GET /api/v1/lessons/{lessonId}/curriculum
    * @param {number|string} lessonId
+   * @param {Object} [params] - { page, size }
    */
-  getLessonCurriculum(lessonId) {
-    return api.get(`/v1/lessons/${lessonId}/curriculum`)
+  getLessonCurriculum(lessonId, params) {
+    return api.get(`/v1/lessons/${lessonId}/curriculum`, params !== undefined ? { params } : undefined)
   }
 }
 

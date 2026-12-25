@@ -13,4 +13,5 @@ public interface LearningService {
     void completeLesson(Long lessonId);
     List<ResourceRes> getLessonResources(Long lessonId);
     LearningCurriculumRes getLessonCurriculum(Long lessonId);
+    LearningCurriculumRes getLessonCurriculum(Long lessonId, Integer page, int size);
 }

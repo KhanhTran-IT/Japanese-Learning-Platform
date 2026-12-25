@@ -61,7 +61,17 @@ describe('LearningService', () => {
 
     const res = await LearningService.getLessonCurriculum(10)
 
-    expect(api.get).toHaveBeenCalledWith('/v1/lessons/10/curriculum')
+    expect(api.get).toHaveBeenCalledWith('/v1/lessons/10/curriculum', undefined)
+    expect(res).toEqual(mockRes)
+  })
+
+  it('getLessonCurriculum forwards pagination params when provided', async () => {
+    const mockRes = { data: { code: 1000, result: { currentPage: 2, pageSize: 50, totalPages: 5, sections: [] } } }
+    api.get.mockResolvedValue(mockRes)
+
+    const res = await LearningService.getLessonCurriculum(10, { page: 2, size: 50 })
+
+    expect(api.get).toHaveBeenCalledWith('/v1/lessons/10/curriculum', { params: { page: 2, size: 50 } })
     expect(res).toEqual(mockRes)
   })
 })

@@ -151,4 +151,78 @@ describe('LessonLearningPage.vue', () => {
     expect(wrapper.text()).toContain('Không thể truy cập')
     expect(wrapper.text()).toContain('Bạn chưa ghi danh khóa học này')
   })
+
+  it('requests bounded curriculum page and handles page-change and retry events from sidebar', async () => {
+    LearningService.getLessonCurriculum
+      .mockResolvedValueOnce({
+        data: {
+          code: 1000,
+          result: {
+            courseId: 1,
+            courseTitle: 'Large Course',
+            currentLessonId: 1,
+            previousLessonId: null,
+            nextLessonId: 2,
+            currentPage: 0,
+            pageSize: 50,
+            totalPages: 3,
+            totalElements: 120,
+            sections: [{ id: 10, title: 'Sec 1', sortOrder: 1, lessons: [{ id: 1, title: 'L1', durationMinutes: 5, isPreview: true, isCompleted: false }] }]
+          }
+        }
+      })
+      .mockRejectedValueOnce(new Error('Network error'))
+      .mockResolvedValueOnce({
+        data: {
+          code: 1000,
+          result: {
+            courseId: 1,
+            courseTitle: 'Large Course',
+            currentLessonId: 1,
+            previousLessonId: null,
+            nextLessonId: 2,
+            currentPage: 1,
+            pageSize: 50,
+            totalPages: 3,
+            totalElements: 120,
+            sections: [{ id: 11, title: 'Sec 2', sortOrder: 2, lessons: [{ id: 51, title: 'L51', durationMinutes: 5, isPreview: false, isCompleted: false }] }]
+          }
+        }
+      })
+
+    const wrapper = mount(LessonLearningPage, {
+      global: {
+        stubs: {
+          'router-link': true,
+          'LearningCurriculumSidebar': {
+            props: ['curriculum', 'currentLessonId', 'isLoading', 'errorMsg'],
+            emits: ['page-change', 'retry'],
+            template: `
+              <div class="sidebar-stub">
+                <span data-testid="stub-page">{{ curriculum?.currentPage }}</span>
+                <span data-testid="stub-error">{{ errorMsg }}</span>
+                <button data-testid="stub-next" @click="$emit('page-change', 1)">Next</button>
+                <button data-testid="stub-retry" @click="$emit('retry')">Retry</button>
+              </div>
+            `
+          }
+        }
+      }
+    })
+
+    await flushPromises()
+    expect(LearningService.getLessonCurriculum).toHaveBeenCalledWith(1, { size: 50 })
+    expect(wrapper.find('[data-testid="stub-page"]').text()).toBe('0')
+
+    // Trigger page change -> fails first
+    await wrapper.find('[data-testid="stub-next"]').trigger('click')
+    await flushPromises()
+    expect(LearningService.getLessonCurriculum).toHaveBeenLastCalledWith(1, { page: 1, size: 50 })
+    expect(wrapper.find('[data-testid="stub-error"]').text()).toContain('Không thể tải chương trình học')
+
+    // Retry -> succeeds
+    await wrapper.find('[data-testid="stub-retry"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="stub-page"]').text()).toBe('1')
+  })
 })

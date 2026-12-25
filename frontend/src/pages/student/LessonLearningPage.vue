@@ -286,6 +286,8 @@
         :currentLessonId="lesson?.id"
         :isLoading="isLoadingCurriculum"
         :errorMsg="curriculumError"
+        @page-change="handleCurriculumPageChange"
+        @retry="retryCurriculum"
       />
     </aside>
     
@@ -393,19 +395,38 @@ const fetchResources = async (lessonId) => {
   }
 }
 
-const fetchCurriculum = async (lessonId) => {
+const CURRICULUM_PAGE_SIZE = 50
+const curriculumPage = ref(null)
+
+const fetchCurriculum = async (lessonId, page = undefined) => {
   isLoadingCurriculum.value = true
   curriculumError.value = ''
   try {
-    const res = await LearningService.getLessonCurriculum(lessonId)
+    const params = page !== undefined && page !== null
+      ? { page, size: CURRICULUM_PAGE_SIZE }
+      : { size: CURRICULUM_PAGE_SIZE }
+    const res = await LearningService.getLessonCurriculum(lessonId, params)
     if (res.data && res.data.code === 1000) {
       curriculum.value = res.data.result
+      curriculumPage.value = res.data.result?.currentPage ?? 0
     }
   } catch (error) {
     curriculumError.value = 'Không thể tải chương trình học.'
   } finally {
     isLoadingCurriculum.value = false
   }
+}
+
+const handleCurriculumPageChange = (newPage) => {
+  const targetLessonId = lesson.value?.id || route.params.id
+  if (!targetLessonId) return
+  fetchCurriculum(targetLessonId, newPage)
+}
+
+const retryCurriculum = () => {
+  const targetLessonId = lesson.value?.id || route.params.id
+  if (!targetLessonId) return
+  fetchCurriculum(targetLessonId, curriculumPage.value)
 }
 
 const fetchQuizzes = async (lessonId) => {

@@ -27,6 +27,18 @@ public class LessonAdminServiceImpl implements LessonAdminService {
 
     private final LessonRepository lessonRepository;
     private final CourseSectionRepository sectionRepository;
+    private CurriculumCacheService curriculumCacheService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCurriculumCacheService(CurriculumCacheService curriculumCacheService) {
+        this.curriculumCacheService = curriculumCacheService;
+    }
+
+    private void evictCurriculumCache(Long courseId) {
+        if (curriculumCacheService != null) {
+            curriculumCacheService.evictCourseCurriculum(courseId);
+        }
+    }
 
     @Override
     @Transactional
@@ -60,6 +72,7 @@ public class LessonAdminServiceImpl implements LessonAdminService {
 
         Lesson savedLesson = lessonRepository.save(lesson);
         syncCourseTotals(section.getCourse());
+        evictCurriculumCache(section.getCourse().getId());
         return mapToLessonRes(savedLesson);
     }
 
@@ -114,6 +127,7 @@ public class LessonAdminServiceImpl implements LessonAdminService {
 
         Lesson updatedLesson = lessonRepository.save(lesson);
         syncCourseTotals(lesson.getCourse());
+        evictCurriculumCache(lesson.getCourse().getId());
         return mapToLessonRes(updatedLesson);
     }
 
@@ -125,8 +139,10 @@ public class LessonAdminServiceImpl implements LessonAdminService {
 
         checkDataIsolation(lesson.getCourse());
 
+        Long courseId = lesson.getCourse().getId();
         lessonRepository.delete(lesson);
         syncCourseTotals(lesson.getCourse());
+        evictCurriculumCache(courseId);
     }
 
     private void checkDataIsolation(Course course) {

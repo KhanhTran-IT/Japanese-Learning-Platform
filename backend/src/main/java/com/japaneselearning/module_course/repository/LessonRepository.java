@@ -38,13 +38,16 @@ public interface LessonRepository extends JpaRepository<Lesson, Long> {
     interface LessonCurriculumProjection {
         Long getId();
         Long getSectionId();
+        String getSectionTitle();
+        Integer getSectionSortOrder();
         String getTitle();
         Integer getSortOrder();
         Integer getDurationMinutes();
         Boolean getIsPreview();
     }
 
-    @Query("SELECT l.id AS id, l.section.id AS sectionId, l.title AS title, " +
+    @Query("SELECT l.id AS id, l.section.id AS sectionId, l.section.title AS sectionTitle, " +
+           "l.section.sortOrder AS sectionSortOrder, l.title AS title, " +
            "l.sortOrder AS sortOrder, l.durationMinutes AS durationMinutes, l.isPreview AS isPreview " +
            "FROM Lesson l " +
            "WHERE l.course.id = :courseId " +
@@ -55,6 +58,81 @@ public interface LessonRepository extends JpaRepository<Lesson, Long> {
             @org.springframework.data.repository.query.Param("courseId") Long courseId,
             @org.springframework.data.repository.query.Param("lessonStatus") com.japaneselearning.module_course.enums.CourseStatus lessonStatus,
             @org.springframework.data.repository.query.Param("sectionStatus") com.japaneselearning.module_course.enums.CourseStatus sectionStatus);
+
+    @Query(
+            value = "SELECT l.id AS id, l.section.id AS sectionId, l.section.title AS sectionTitle, " +
+                    "l.section.sortOrder AS sectionSortOrder, l.title AS title, " +
+                    "l.sortOrder AS sortOrder, l.durationMinutes AS durationMinutes, l.isPreview AS isPreview " +
+                    "FROM Lesson l " +
+                    "WHERE l.course.id = :courseId " +
+                    "AND l.status = :lessonStatus " +
+                    "AND l.section.status = :sectionStatus " +
+                    "ORDER BY l.section.sortOrder ASC, l.section.id ASC, l.sortOrder ASC, l.id ASC",
+            countQuery = "SELECT COUNT(l.id) FROM Lesson l " +
+                         "WHERE l.course.id = :courseId " +
+                         "AND l.status = :lessonStatus " +
+                         "AND l.section.status = :sectionStatus"
+    )
+    org.springframework.data.domain.Page<LessonCurriculumProjection> findPublishedCurriculumLessonPageByCourseId(
+            @org.springframework.data.repository.query.Param("courseId") Long courseId,
+            @org.springframework.data.repository.query.Param("lessonStatus") com.japaneselearning.module_course.enums.CourseStatus lessonStatus,
+            @org.springframework.data.repository.query.Param("sectionStatus") com.japaneselearning.module_course.enums.CourseStatus sectionStatus,
+            org.springframework.data.domain.Pageable pageable);
+
+    @Query("SELECT l.id FROM Lesson l " +
+           "WHERE l.course.id = :courseId " +
+           "AND l.status = :lessonStatus " +
+           "AND l.section.status = :sectionStatus " +
+           "AND (l.section.sortOrder < :sectionSortOrder " +
+           "OR (l.section.sortOrder = :sectionSortOrder AND l.section.id < :sectionId) " +
+           "OR (l.section.sortOrder = :sectionSortOrder AND l.section.id = :sectionId AND l.sortOrder < :lessonSortOrder) " +
+           "OR (l.section.sortOrder = :sectionSortOrder AND l.section.id = :sectionId AND l.sortOrder = :lessonSortOrder AND l.id < :lessonId)) " +
+           "ORDER BY l.section.sortOrder DESC, l.section.id DESC, l.sortOrder DESC, l.id DESC")
+    List<Long> findPreviousPublishedLessonIds(
+            @org.springframework.data.repository.query.Param("courseId") Long courseId,
+            @org.springframework.data.repository.query.Param("lessonStatus") com.japaneselearning.module_course.enums.CourseStatus lessonStatus,
+            @org.springframework.data.repository.query.Param("sectionStatus") com.japaneselearning.module_course.enums.CourseStatus sectionStatus,
+            @org.springframework.data.repository.query.Param("sectionSortOrder") Integer sectionSortOrder,
+            @org.springframework.data.repository.query.Param("sectionId") Long sectionId,
+            @org.springframework.data.repository.query.Param("lessonSortOrder") Integer lessonSortOrder,
+            @org.springframework.data.repository.query.Param("lessonId") Long lessonId,
+            org.springframework.data.domain.Pageable pageable);
+
+    @Query("SELECT l.id FROM Lesson l " +
+           "WHERE l.course.id = :courseId " +
+           "AND l.status = :lessonStatus " +
+           "AND l.section.status = :sectionStatus " +
+           "AND (l.section.sortOrder > :sectionSortOrder " +
+           "OR (l.section.sortOrder = :sectionSortOrder AND l.section.id > :sectionId) " +
+           "OR (l.section.sortOrder = :sectionSortOrder AND l.section.id = :sectionId AND l.sortOrder > :lessonSortOrder) " +
+           "OR (l.section.sortOrder = :sectionSortOrder AND l.section.id = :sectionId AND l.sortOrder = :lessonSortOrder AND l.id > :lessonId)) " +
+           "ORDER BY l.section.sortOrder ASC, l.section.id ASC, l.sortOrder ASC, l.id ASC")
+    List<Long> findNextPublishedLessonIds(
+            @org.springframework.data.repository.query.Param("courseId") Long courseId,
+            @org.springframework.data.repository.query.Param("lessonStatus") com.japaneselearning.module_course.enums.CourseStatus lessonStatus,
+            @org.springframework.data.repository.query.Param("sectionStatus") com.japaneselearning.module_course.enums.CourseStatus sectionStatus,
+            @org.springframework.data.repository.query.Param("sectionSortOrder") Integer sectionSortOrder,
+            @org.springframework.data.repository.query.Param("sectionId") Long sectionId,
+            @org.springframework.data.repository.query.Param("lessonSortOrder") Integer lessonSortOrder,
+            @org.springframework.data.repository.query.Param("lessonId") Long lessonId,
+            org.springframework.data.domain.Pageable pageable);
+
+    @Query("SELECT COUNT(l.id) FROM Lesson l " +
+           "WHERE l.course.id = :courseId " +
+           "AND l.status = :lessonStatus " +
+           "AND l.section.status = :sectionStatus " +
+           "AND (l.section.sortOrder < :sectionSortOrder " +
+           "OR (l.section.sortOrder = :sectionSortOrder AND l.section.id < :sectionId) " +
+           "OR (l.section.sortOrder = :sectionSortOrder AND l.section.id = :sectionId AND l.sortOrder < :lessonSortOrder) " +
+           "OR (l.section.sortOrder = :sectionSortOrder AND l.section.id = :sectionId AND l.sortOrder = :lessonSortOrder AND l.id < :lessonId))")
+    long countPublishedLessonsBefore(
+            @org.springframework.data.repository.query.Param("courseId") Long courseId,
+            @org.springframework.data.repository.query.Param("lessonStatus") com.japaneselearning.module_course.enums.CourseStatus lessonStatus,
+            @org.springframework.data.repository.query.Param("sectionStatus") com.japaneselearning.module_course.enums.CourseStatus sectionStatus,
+            @org.springframework.data.repository.query.Param("sectionSortOrder") Integer sectionSortOrder,
+            @org.springframework.data.repository.query.Param("sectionId") Long sectionId,
+            @org.springframework.data.repository.query.Param("lessonSortOrder") Integer lessonSortOrder,
+            @org.springframework.data.repository.query.Param("lessonId") Long lessonId);
 
     /**
      * Metadata-only projection for public course detail and curriculum listing.

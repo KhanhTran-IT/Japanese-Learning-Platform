@@ -11,6 +11,7 @@ import com.japaneselearning.module_course.entity.LessonResource;
 import com.japaneselearning.module_course.dto.ResourceRes;
 import com.japaneselearning.module_course.repository.CourseSectionRepository;
 import com.japaneselearning.module_course.entity.CourseSection;
+import com.japaneselearning.module_course.service.CurriculumCacheService;
 import com.japaneselearning.module_learning.dto.LearningCurriculumRes;
 import com.japaneselearning.module_learning.dto.LearningSectionRes;
 import com.japaneselearning.module_learning.dto.LearningLessonItemRes;
@@ -27,6 +28,9 @@ import com.japaneselearning.module_leaderboard.service.ScoringService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -37,6 +41,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -54,6 +60,12 @@ public class LearningServiceImpl implements LearningService {
     private final ScoringService scoringService;
     private final Clock clock;
     private final TransactionTemplate requiresNewTxTemplate;
+    private CurriculumCacheService curriculumCacheService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCurriculumCacheService(CurriculumCacheService curriculumCacheService) {
+        this.curriculumCacheService = curriculumCacheService;
+    }
 
     public LearningServiceImpl(
             LessonRepository lessonRepository,
@@ -177,20 +189,105 @@ public class LearningServiceImpl implements LearningService {
     @Override
     @Transactional(readOnly = true)
     public LearningCurriculumRes getLessonCurriculum(Long lessonId) {
+        return getLessonCurriculum(lessonId, null, 50);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public LearningCurriculumRes getLessonCurriculum(Long lessonId, Integer page, int size) {
         LessonAccessContext context = validateAndGetLessonAccess(lessonId);
-        Long courseId = context.lesson().getCourse().getId();
+        Lesson currentLesson = context.lesson();
+        CourseSection currentSection = currentLesson.getSection();
+        Long courseId = currentLesson.getCourse().getId();
         User user = context.user();
 
-        // Repository-level filtering with lightweight projections: only published sections and published lessons in published sections
-        List<CourseSectionRepository.SectionCurriculumProjection> sections =
-                sectionRepository.findPublishedCurriculumSectionsByCourseId(courseId, CourseStatus.PUBLISHED);
+        int boundedSize = Math.min(Math.max(size, 1), 100);
+        int targetPage;
+        if (page != null) {
+            targetPage = Math.max(page, 0);
+        } else {
+            long lessonsBefore = lessonRepository.countPublishedLessonsBefore(
+                    courseId,
+                    CourseStatus.PUBLISHED,
+                    CourseStatus.PUBLISHED,
+                    currentSection.getSortOrder(),
+                    currentSection.getId(),
+                    currentLesson.getSortOrder(),
+                    currentLesson.getId()
+            );
+            targetPage = (int) (lessonsBefore / boundedSize);
+        }
 
-        List<LessonRepository.LessonCurriculumProjection> publishedLessons =
-                lessonRepository.findPublishedCurriculumLessonsByCourseId(
-                        courseId, CourseStatus.PUBLISHED, CourseStatus.PUBLISHED);
+        // Targeted 1-row neighbor queries preserving cross-section ordering
+        Pageable singleRow = PageRequest.of(0, 1);
+        List<Long> prevIds = lessonRepository.findPreviousPublishedLessonIds(
+                courseId, CourseStatus.PUBLISHED, CourseStatus.PUBLISHED,
+                currentSection.getSortOrder(), currentSection.getId(),
+                currentLesson.getSortOrder(), currentLesson.getId(), singleRow);
+        Long previousLessonId = prevIds.isEmpty() ? null : prevIds.get(0);
 
-        Map<Long, LessonProgressRepository.LessonProgressSummaryProjection> progressMap =
-                progressRepository.findProgressSummariesByUserIdAndCourseId(user.getId(), courseId)
+        List<Long> nextIds = lessonRepository.findNextPublishedLessonIds(
+                courseId, CourseStatus.PUBLISHED, CourseStatus.PUBLISHED,
+                currentSection.getSortOrder(), currentSection.getId(),
+                currentLesson.getSortOrder(), currentLesson.getId(), singleRow);
+        Long nextLessonId = nextIds.isEmpty() ? null : nextIds.get(0);
+
+        // Fetch course-level published metadata page (from shared versioned cache if available, never user progress)
+        CurriculumCacheService.CachedCurriculumPage cachedPage = curriculumCacheService != null
+                ? curriculumCacheService.getCachedPage(courseId, targetPage, boundedSize)
+                : null;
+
+        long totalElements;
+        int totalPages;
+        List<CurriculumCacheService.CachedLessonMetadata> pageLessons;
+
+        if (cachedPage != null && cachedPage.getLessons() != null) {
+            totalElements = cachedPage.getTotalElements();
+            totalPages = cachedPage.getTotalPages();
+            pageLessons = cachedPage.getLessons();
+        } else {
+            Page<LessonRepository.LessonCurriculumProjection> lessonPage =
+                    lessonRepository.findPublishedCurriculumLessonPageByCourseId(
+                            courseId, CourseStatus.PUBLISHED, CourseStatus.PUBLISHED,
+                            PageRequest.of(targetPage, boundedSize));
+
+            totalElements = lessonPage.getTotalElements();
+            totalPages = lessonPage.getTotalPages();
+            pageLessons = lessonPage.getContent().stream()
+                    .map(l -> CurriculumCacheService.CachedLessonMetadata.builder()
+                            .id(l.getId())
+                            .sectionId(l.getSectionId())
+                            .sectionTitle(l.getSectionTitle())
+                            .sectionSortOrder(l.getSectionSortOrder())
+                            .title(l.getTitle())
+                            .sortOrder(l.getSortOrder())
+                            .durationMinutes(l.getDurationMinutes())
+                            .isPreview(l.getIsPreview())
+                            .build())
+                    .toList();
+
+            if (curriculumCacheService != null) {
+                curriculumCacheService.putCachedPage(
+                        courseId,
+                        targetPage,
+                        boundedSize,
+                        CurriculumCacheService.CachedCurriculumPage.builder()
+                                .totalElements(totalElements)
+                                .totalPages(totalPages)
+                                .lessons(pageLessons)
+                                .build()
+                );
+            }
+        }
+
+        // Load user-specific progress ONLY for the bounded lessons on this page (never cached globally)
+        List<Long> pageLessonIds = pageLessons.stream()
+                .map(CurriculumCacheService.CachedLessonMetadata::getId)
+                .toList();
+
+        Map<Long, LessonProgressRepository.LessonProgressSummaryProjection> progressMap = pageLessonIds.isEmpty()
+                ? Collections.emptyMap()
+                : progressRepository.findProgressSummariesByUserIdAndLessonIds(user.getId(), pageLessonIds)
                         .stream()
                         .collect(Collectors.toMap(
                                 LessonProgressRepository.LessonProgressSummaryProjection::getLessonId,
@@ -198,61 +295,42 @@ public class LearningServiceImpl implements LearningService {
                                 (existing, replacement) -> existing
                         ));
 
-        // Group lessons once by sectionId preserving query order (section.sortOrder ASC, section.id ASC, lesson.sortOrder ASC, lesson.id ASC)
-        Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId =
-                publishedLessons.stream()
-                        .collect(Collectors.groupingBy(
-                                LessonRepository.LessonCurriculumProjection::getSectionId
-                        ));
+        // Assemble sections preserving query order (section.sortOrder ASC, section.id ASC, lesson.sortOrder ASC, lesson.id ASC)
+        Map<Long, LearningSectionRes> sectionMap = new LinkedHashMap<>();
+        for (CurriculumCacheService.CachedLessonMetadata l : pageLessons) {
+            LearningSectionRes sectionRes = sectionMap.computeIfAbsent(l.getSectionId(), ignored ->
+                    LearningSectionRes.builder()
+                            .id(l.getSectionId())
+                            .title(l.getSectionTitle())
+                            .sortOrder(l.getSectionSortOrder())
+                            .lessons(new ArrayList<>())
+                            .build()
+            );
 
-        List<LearningSectionRes> sectionResList = new ArrayList<>(sections.size());
-        Long previousLessonId = null;
-        Long nextLessonId = null;
-        Long lastSeenLessonId = null;
-        boolean foundCurrent = false;
-
-        for (CourseSectionRepository.SectionCurriculumProjection section : sections) {
-            List<LessonRepository.LessonCurriculumProjection> sectionLessons =
-                    lessonsBySectionId.getOrDefault(section.getId(), List.of());
-
-            List<LearningLessonItemRes> lessonResList = new ArrayList<>(sectionLessons.size());
-            for (LessonRepository.LessonCurriculumProjection l : sectionLessons) {
-                if (foundCurrent && nextLessonId == null) {
-                    nextLessonId = l.getId();
-                } else if (l.getId().equals(lessonId)) {
-                    previousLessonId = lastSeenLessonId;
-                    foundCurrent = true;
-                }
-                lastSeenLessonId = l.getId();
-
-                LessonProgressRepository.LessonProgressSummaryProjection p = progressMap.get(l.getId());
-                lessonResList.add(LearningLessonItemRes.builder()
-                        .id(l.getId())
-                        .title(l.getTitle())
-                        .sortOrder(l.getSortOrder())
-                        .durationMinutes(l.getDurationMinutes())
-                        .isPreview(l.getIsPreview())
-                        .isCompleted(p != null && Boolean.TRUE.equals(p.getIsCompleted()))
-                        .watchedPercent(p != null && p.getWatchedPercent() != null ? p.getWatchedPercent() : 0.0)
-                        .build());
-            }
-
-            sectionResList.add(LearningSectionRes.builder()
-                    .id(section.getId())
-                    .title(section.getTitle())
-                    .sortOrder(section.getSortOrder())
-                    .lessons(lessonResList)
+            LessonProgressRepository.LessonProgressSummaryProjection p = progressMap.get(l.getId());
+            sectionRes.getLessons().add(LearningLessonItemRes.builder()
+                    .id(l.getId())
+                    .title(l.getTitle())
+                    .sortOrder(l.getSortOrder())
+                    .durationMinutes(l.getDurationMinutes())
+                    .isPreview(l.getIsPreview())
+                    .isCompleted(p != null && Boolean.TRUE.equals(p.getIsCompleted()))
+                    .watchedPercent(p != null && p.getWatchedPercent() != null ? p.getWatchedPercent() : 0.0)
                     .build());
         }
 
         return LearningCurriculumRes.builder()
                 .courseId(courseId)
-                .courseTitle(context.lesson().getCourse().getTitle())
-                .courseSlug(context.lesson().getCourse().getSlug())
+                .courseTitle(currentLesson.getCourse().getTitle())
+                .courseSlug(currentLesson.getCourse().getSlug())
                 .currentLessonId(lessonId)
                 .previousLessonId(previousLessonId)
                 .nextLessonId(nextLessonId)
-                .sections(sectionResList)
+                .currentPage(targetPage)
+                .pageSize(boundedSize)
+                .totalPages(totalPages)
+                .totalElements(totalElements)
+                .sections(new ArrayList<>(sectionMap.values()))
                 .build();
     }
 

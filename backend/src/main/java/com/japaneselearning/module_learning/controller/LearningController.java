@@ -9,8 +9,11 @@ import com.japaneselearning.module_learning.service.LearningService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -18,6 +21,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/lessons")
 @RequiredArgsConstructor
+@Validated
 @Tag(name = "Lesson Learning & Progress", description = "APIs for student to learn lesson and track progress")
 public class LearningController {
 
@@ -55,8 +59,11 @@ public class LearningController {
 
     @GetMapping("/{id}/curriculum")
     @PreAuthorize("hasRole('STUDENT')")
-    @Operation(summary = "Get course curriculum for learning", description = "Get the course curriculum with sections and lessons relative to the current lesson.")
-    public ApiResponse<LearningCurriculumRes> getLessonCurriculum(@PathVariable Long id) {
-        return ApiResponse.success("Lấy chương trình học thành công", learningService.getLessonCurriculum(id));
+    @Operation(summary = "Get bounded course curriculum for learning", description = "Get a bounded page of course curriculum sections and lessons relative to the current lesson, with accurate previous/next lesson navigation.")
+    public ApiResponse<LearningCurriculumRes> getLessonCurriculum(
+            @PathVariable Long id,
+            @RequestParam(required = false) @Min(0) Integer page,
+            @RequestParam(defaultValue = "50") @Min(1) @Max(100) int size) {
+        return ApiResponse.success("Lấy chương trình học thành công", learningService.getLessonCurriculum(id, page, size));
     }
 }

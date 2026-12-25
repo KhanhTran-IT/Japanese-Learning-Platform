@@ -37,6 +37,14 @@ public interface LessonProgressRepository extends JpaRepository<LessonProgress, 
             @Param("userId") Long userId,
             @Param("courseId") Long courseId);
 
+    @Query("SELECT lp.lesson.id AS lessonId, lp.isCompleted AS isCompleted, lp.watchedPercent AS watchedPercent " +
+           "FROM LessonProgress lp " +
+           "WHERE lp.user.id = :userId " +
+           "AND lp.lesson.id IN :lessonIds")
+    List<LessonProgressSummaryProjection> findProgressSummariesByUserIdAndLessonIds(
+            @Param("userId") Long userId,
+            @Param("lessonIds") Collection<Long> lessonIds);
+
     int countByUserIdAndIsCompletedTrue(Long userId);
 
     int countByUserIdAndLessonCourseIdAndIsCompletedTrue(Long userId, Long courseId);
