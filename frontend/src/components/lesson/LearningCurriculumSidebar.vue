@@ -19,17 +19,25 @@
       <!-- Error State -->
       <div v-else-if="errorMsg" class="bg-red-500/10 text-red-400 p-4 rounded-xl text-sm border border-red-500/20 flex flex-col items-center text-center gap-2 m-4">
         <span class="material-symbols-outlined text-[24px]">error</span>
-        {{ errorMsg }}
+        <span>{{ errorMsg }}</span>
+        <button
+          type="button"
+          data-testid="curriculum-retry-btn"
+          @click="$emit('retry')"
+          class="mt-1 px-3 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-200 text-xs font-semibold transition-colors"
+        >
+          Thử lại
+        </button>
       </div>
       
       <!-- Curriculum List -->
-      <div v-else-if="curriculum && curriculum.sections" class="space-y-4">
+      <div v-else-if="curriculum && curriculum.sections && curriculum.sections.length > 0" class="space-y-4">
         <!-- Section Group -->
         <div v-for="(section, idx) in curriculum.sections" :key="section.id">
           
           <!-- Section Header -->
           <div class="px-4 py-2 text-xs text-white/30 uppercase tracking-wider">
-            Chương {{ idx + 1 }}: {{ section.title }}
+            Chương {{ section.sortOrder ?? (idx + 1) }}: {{ section.title }}
           </div>
           
           <!-- Lessons List -->
@@ -86,11 +94,43 @@
         Không có dữ liệu chương trình học.
       </div>
     </div>
+
+    <!-- Pagination Footer -->
+    <div
+      v-if="!isLoading && !errorMsg && totalPages > 1"
+      data-testid="curriculum-pagination"
+      class="px-4 py-3 border-t border-white/5 bg-[#161b27] flex items-center justify-between gap-2 text-xs shrink-0"
+    >
+      <button
+        type="button"
+        data-testid="curriculum-prev-page-btn"
+        :disabled="currentPage <= 0 || isLoading"
+        @click="$emit('page-change', currentPage - 1)"
+        class="px-2.5 py-1.5 rounded-lg border border-white/10 text-white/70 hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+      >
+        &larr; Trước
+      </button>
+      <span class="text-white/50">
+        Trang {{ currentPage + 1 }} / {{ totalPages }}
+      </span>
+      <button
+        type="button"
+        data-testid="curriculum-next-page-btn"
+        :disabled="currentPage >= totalPages - 1 || isLoading"
+        @click="$emit('page-change', currentPage + 1)"
+        class="px-2.5 py-1.5 rounded-lg border border-white/10 text-white/70 hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+      >
+        Sau &rarr;
+      </button>
+    </div>
   </div>
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import { useRouter } from 'vue-router'
+
+const emit = defineEmits(['page-change', 'retry'])
 
 const props = defineProps({
   curriculum: {
@@ -110,6 +150,9 @@ const props = defineProps({
     default: ''
   }
 })
+
+const currentPage = computed(() => props.curriculum?.currentPage ?? 0)
+const totalPages = computed(() => props.curriculum?.totalPages ?? 1)
 
 const router = useRouter()
 

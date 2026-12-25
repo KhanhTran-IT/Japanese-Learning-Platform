@@ -230,7 +230,7 @@ class LearningCurriculumPerformanceAndCorrectnessIT {
 
     @Test
     @Transactional
-    @DisplayName("Assembles 25 sections and 250 lessons in O(1) SQL queries with exact section-aware navigation and user progress isolation")
+    @DisplayName("Returns bounded curriculum page in O(1) SQL queries with exact cross-section navigation and user progress isolation")
     void largeCourseCurriculum_constantQueryCountAndExactOrdering() {
         authenticateAs(enrolledStudent.getEmail());
 
@@ -245,11 +245,11 @@ class LearningCurriculumPerformanceAndCorrectnessIT {
         stats.setStatisticsEnabled(true);
         stats.clear();
 
-        LearningCurriculumRes res = learningService.getLessonCurriculum(targetLesson.getId());
+        LearningCurriculumRes res = learningService.getLessonCurriculum(targetLesson.getId(), 0, 50);
 
         long queryCount = stats.getPrepareStatementCount();
-        // Expect 6 statements: lesson(EntityGraph), user, enrollment exists, sections projection, lessons projection, progress projection
-        assertThat(queryCount).isLessThanOrEqualTo(6L);
+        // Expect <= 8 bounded statements: lesson, user, enrollment, prev, next, page+count, progress(IN pageIds)
+        assertThat(queryCount).isLessThanOrEqualTo(8L);
 
         assertThat(res.getCourseId()).isEqualTo(largeCourse.getId());
         assertThat(res.getCourseTitle()).isEqualTo("Large JLPT Master Course");
@@ -257,12 +257,17 @@ class LearningCurriculumPerformanceAndCorrectnessIT {
         assertThat(res.getCurrentLessonId()).isEqualTo(targetLesson.getId());
         assertThat(res.getPreviousLessonId()).isEqualTo(expectedPrev.getId());
         assertThat(res.getNextLessonId()).isEqualTo(expectedNext.getId());
+        assertThat(res.getCurrentPage()).isEqualTo(0);
+        assertThat(res.getPageSize()).isEqualTo(50);
+        assertThat(res.getTotalPages()).isEqualTo(5);
+        assertThat(res.getTotalElements()).isEqualTo(250L);
 
-        assertThat(res.getSections()).hasSize(25);
-        int totalLessons = res.getSections().stream()
+        // Page 0 with size 50 covers only the first 5 sections (5 * 10 = 50 lessons), not all 250!
+        assertThat(res.getSections()).hasSize(5);
+        int returnedLessons = res.getSections().stream()
                 .mapToInt(s -> s.getLessons().size())
                 .sum();
-        assertThat(totalLessons).isEqualTo(250);
+        assertThat(returnedLessons).isEqualTo(50);
 
         // Verify draft section and draft lesson are excluded
         List<Long> allReturnedLessonIds = res.getSections().stream()
@@ -282,6 +287,16 @@ class LearningCurriculumPerformanceAndCorrectnessIT {
         LearningSectionRes section2 = res.getSections().get(1);
         assertThat(section2.getLessons().get(0).getIsCompleted()).isFalse();
         assertThat(section2.getLessons().get(0).getWatchedPercent()).isEqualTo(62.5);
+
+        // When page is omitted (null) for a lesson on page 2 (index 105), service resolves page 2 automatically
+        Lesson deepLesson = orderedPublishedLessons.get(105);
+        LearningCurriculumRes autoPagedRes = learningService.getLessonCurriculum(deepLesson.getId());
+        assertThat(autoPagedRes.getCurrentPage()).isEqualTo(2);
+        assertThat(autoPagedRes.getPreviousLessonId()).isEqualTo(orderedPublishedLessons.get(104).getId());
+        assertThat(autoPagedRes.getNextLessonId()).isEqualTo(orderedPublishedLessons.get(106).getId());
+        assertThat(autoPagedRes.getSections().stream().flatMap(s -> s.getLessons().stream()).map(LearningLessonItemRes::getId))
+                .contains(deepLesson.getId())
+                .hasSize(50);
     }
 
     @Test

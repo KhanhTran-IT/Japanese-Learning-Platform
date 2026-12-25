@@ -23,6 +23,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -110,23 +113,30 @@ class LearningServiceImplTest {
                 student.getId(), course.getId(), EnrollmentAccessPolicy.ACCESSIBLE_STATUSES))
                 .thenReturn(true);
 
-        when(sectionRepository.findPublishedCurriculumSectionsByCourseId(course.getId(), CourseStatus.PUBLISHED))
-                .thenReturn(List.of(
-                        sectionProjection(1L, "Section 1", 1),
-                        sectionProjection(2L, "Section 2", 2),
-                        sectionProjection(3L, "Empty Section 3", 3)
-                ));
+        when(lessonRepository.countPublishedLessonsBefore(
+                course.getId(), CourseStatus.PUBLISHED, CourseStatus.PUBLISHED,
+                2, 2L, 1, 21L))
+                .thenReturn(2L);
+        when(lessonRepository.findPreviousPublishedLessonIds(
+                eq(course.getId()), eq(CourseStatus.PUBLISHED), eq(CourseStatus.PUBLISHED),
+                eq(2), eq(2L), eq(1), eq(21L), any(Pageable.class)))
+                .thenReturn(List.of(12L));
+        when(lessonRepository.findNextPublishedLessonIds(
+                eq(course.getId()), eq(CourseStatus.PUBLISHED), eq(CourseStatus.PUBLISHED),
+                eq(2), eq(2L), eq(1), eq(21L), any(Pageable.class)))
+                .thenReturn(List.of(22L));
 
-        when(lessonRepository.findPublishedCurriculumLessonsByCourseId(
-                course.getId(), CourseStatus.PUBLISHED, CourseStatus.PUBLISHED))
-                .thenReturn(List.of(
-                        lessonProjection(11L, 1L, "L1.1", 1, 10, true),
-                        lessonProjection(12L, 1L, "L1.2", 2, 15, false),
-                        lessonProjection(21L, 2L, "L2.1", 1, 20, false),
-                        lessonProjection(22L, 2L, "L2.2", 2, 25, false)
-                ));
+        when(lessonRepository.findPublishedCurriculumLessonPageByCourseId(
+                eq(course.getId()), eq(CourseStatus.PUBLISHED), eq(CourseStatus.PUBLISHED), eq(PageRequest.of(0, 50))))
+                .thenReturn(new PageImpl<>(List.of(
+                        lessonProjection(11L, 1L, "Section 1", 1, "L1.1", 1, 10, true),
+                        lessonProjection(12L, 1L, "Section 1", 1, "L1.2", 2, 15, false),
+                        lessonProjection(21L, 2L, "Section 2", 2, "L2.1", 1, 20, false),
+                        lessonProjection(22L, 2L, "Section 2", 2, "L2.2", 2, 25, false)
+                ), PageRequest.of(0, 50), 4));
 
-        when(progressRepository.findProgressSummariesByUserIdAndCourseId(student.getId(), course.getId()))
+        when(progressRepository.findProgressSummariesByUserIdAndLessonIds(
+                student.getId(), List.of(11L, 12L, 21L, 22L)))
                 .thenReturn(List.of(
                         progressProjection(11L, true, 100.0),
                         progressProjection(21L, false, 45.5)
@@ -140,7 +150,11 @@ class LearningServiceImplTest {
         assertThat(res.getCurrentLessonId()).isEqualTo(21L);
         assertThat(res.getPreviousLessonId()).isEqualTo(12L);
         assertThat(res.getNextLessonId()).isEqualTo(22L);
-        assertThat(res.getSections()).hasSize(3);
+        assertThat(res.getCurrentPage()).isEqualTo(0);
+        assertThat(res.getPageSize()).isEqualTo(50);
+        assertThat(res.getTotalPages()).isEqualTo(1);
+        assertThat(res.getTotalElements()).isEqualTo(4L);
+        assertThat(res.getSections()).hasSize(2);
 
         assertThat(res.getSections().get(0).getLessons()).hasSize(2);
         assertThat(res.getSections().get(0).getLessons().get(0).getIsCompleted()).isTrue();
@@ -151,12 +165,12 @@ class LearningServiceImplTest {
         assertThat(res.getSections().get(1).getLessons()).hasSize(2);
         assertThat(res.getSections().get(1).getLessons().get(0).getWatchedPercent()).isEqualTo(45.5);
 
-        assertThat(res.getSections().get(2).getLessons()).isEmpty();
-
-        // Ensure legacy heavy entity methods are never invoked by getLessonCurriculum
+        // Ensure legacy unbounded/heavy methods are never invoked by getLessonCurriculum
         verify(sectionRepository, never()).findByCourseIdAndStatusOrderBySortOrderAsc(any(), any());
         verify(lessonRepository, never()).findByCourseIdAndStatusAndSectionStatusOrderBySortOrderAsc(any(), any(), any());
+        verify(lessonRepository, never()).findPublishedCurriculumLessonsByCourseId(any(), any(), any());
         verify(progressRepository, never()).findByUserIdAndLessonCourseId(any(), any());
+        verify(progressRepository, never()).findProgressSummariesByUserIdAndCourseId(any(), any());
     }
 
     @Test
@@ -166,12 +180,23 @@ class LearningServiceImplTest {
         Lesson previewLesson = Lesson.builder().id(11L).course(course).section(section1).title("Preview").sortOrder(1).status(CourseStatus.PUBLISHED).isPreview(true).build();
 
         when(lessonRepository.findById(11L)).thenReturn(Optional.of(previewLesson));
-        when(sectionRepository.findPublishedCurriculumSectionsByCourseId(course.getId(), CourseStatus.PUBLISHED))
-                .thenReturn(List.of(sectionProjection(1L, "Section 1", 1)));
-        when(lessonRepository.findPublishedCurriculumLessonsByCourseId(
-                course.getId(), CourseStatus.PUBLISHED, CourseStatus.PUBLISHED))
-                .thenReturn(List.of(lessonProjection(11L, 1L, "Preview", 1, 5, true)));
-        when(progressRepository.findProgressSummariesByUserIdAndCourseId(student.getId(), course.getId()))
+        when(lessonRepository.countPublishedLessonsBefore(
+                course.getId(), CourseStatus.PUBLISHED, CourseStatus.PUBLISHED,
+                1, 1L, 1, 11L))
+                .thenReturn(0L);
+        when(lessonRepository.findPreviousPublishedLessonIds(
+                eq(course.getId()), eq(CourseStatus.PUBLISHED), eq(CourseStatus.PUBLISHED),
+                eq(1), eq(1L), eq(1), eq(11L), any(Pageable.class)))
+                .thenReturn(List.of());
+        when(lessonRepository.findNextPublishedLessonIds(
+                eq(course.getId()), eq(CourseStatus.PUBLISHED), eq(CourseStatus.PUBLISHED),
+                eq(1), eq(1L), eq(1), eq(11L), any(Pageable.class)))
+                .thenReturn(List.of());
+        when(lessonRepository.findPublishedCurriculumLessonPageByCourseId(
+                eq(course.getId()), eq(CourseStatus.PUBLISHED), eq(CourseStatus.PUBLISHED), eq(PageRequest.of(0, 50))))
+                .thenReturn(new PageImpl<>(List.of(lessonProjection(11L, 1L, "Section 1", 1, "Preview", 1, 5, true)),
+                        PageRequest.of(0, 50), 1));
+        when(progressRepository.findProgressSummariesByUserIdAndLessonIds(student.getId(), List.of(11L)))
                 .thenReturn(List.of());
 
         LearningCurriculumRes res = learningService.getLessonCurriculum(11L);
@@ -207,10 +232,13 @@ class LearningServiceImplTest {
     }
 
     private LessonRepository.LessonCurriculumProjection lessonProjection(
-            Long id, Long sectionId, String title, Integer sortOrder, Integer durationMinutes, Boolean isPreview) {
+            Long id, Long sectionId, String sectionTitle, Integer sectionSortOrder,
+            String title, Integer sortOrder, Integer durationMinutes, Boolean isPreview) {
         return new LessonRepository.LessonCurriculumProjection() {
             @Override public Long getId() { return id; }
             @Override public Long getSectionId() { return sectionId; }
+            @Override public String getSectionTitle() { return sectionTitle; }
+            @Override public Integer getSectionSortOrder() { return sectionSortOrder; }
             @Override public String getTitle() { return title; }
             @Override public Integer getSortOrder() { return sortOrder; }
             @Override public Integer getDurationMinutes() { return durationMinutes; }

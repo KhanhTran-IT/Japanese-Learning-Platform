@@ -19,6 +19,11 @@ public class LearningCurriculumRes {
     private Long currentLessonId;
     private Long previousLessonId;
     private Long nextLessonId;
-    
+
+    private int currentPage;
+    private int pageSize;
+    private int totalPages;
+    private long totalElements;
+
     private List<LearningSectionRes> sections;
 }

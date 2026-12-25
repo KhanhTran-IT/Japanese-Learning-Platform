@@ -92,6 +92,9 @@ app:
       window-minutes: 15
   quiz:
     grace-period-minutes: 5
+  learning:
+    curriculum:
+      cache-ttl-seconds: ${LEARNING_CURRICULUM_CACHE_TTL_SECONDS:300}
   media:
     require-https: false
   payment:

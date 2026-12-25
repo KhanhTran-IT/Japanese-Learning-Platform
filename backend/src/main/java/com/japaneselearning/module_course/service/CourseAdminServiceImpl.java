@@ -37,6 +37,18 @@ public class CourseAdminServiceImpl implements CourseAdminService {
     private final LessonRepository lessonRepository;
     private final UserRepository userRepository;
     private final AuditService auditService;
+    private CurriculumCacheService curriculumCacheService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCurriculumCacheService(CurriculumCacheService curriculumCacheService) {
+        this.curriculumCacheService = curriculumCacheService;
+    }
+
+    private void evictCurriculumCache(Long courseId) {
+        if (curriculumCacheService != null) {
+            curriculumCacheService.evictCourseCurriculum(courseId);
+        }
+    }
 
     @Override
     @Transactional
@@ -130,6 +142,7 @@ public class CourseAdminServiceImpl implements CourseAdminService {
         course.setStatus(req.getStatus());
 
         Course updatedCourse = courseRepository.save(course);
+        evictCurriculumCache(updatedCourse.getId());
 
         AuditAction action = (oldStatus != CourseStatus.PUBLISHED && req.getStatus() == CourseStatus.PUBLISHED)
                 ? AuditAction.COURSE_PUBLISH
@@ -158,6 +171,7 @@ public class CourseAdminServiceImpl implements CourseAdminService {
         // Soft delete
         course.setStatus(CourseStatus.ARCHIVED);
         courseRepository.save(course);
+        evictCurriculumCache(course.getId());
 
         auditService.record(AuditAction.COURSE_DELETE, "COURSE", String.valueOf(course.getId()), AuditOutcome.SUCCESS,
                 Map.of("title", course.getTitle() != null ? course.getTitle() : "",
@@ -207,6 +221,7 @@ public class CourseAdminServiceImpl implements CourseAdminService {
 
         course.setStatus(CourseStatus.PUBLISHED);
         Course updatedCourse = courseRepository.save(course);
+        evictCurriculumCache(updatedCourse.getId());
         return mapToCourseRes(updatedCourse);
     }
 
@@ -224,6 +239,7 @@ public class CourseAdminServiceImpl implements CourseAdminService {
 
         course.setStatus(CourseStatus.HIDDEN);
         Course updatedCourse = courseRepository.save(course);
+        evictCurriculumCache(updatedCourse.getId());
         return mapToCourseRes(updatedCourse);
     }
 

@@ -25,6 +25,18 @@ public class SectionAdminServiceImpl implements SectionAdminService {
 
     private final CourseRepository courseRepository;
     private final CourseSectionRepository sectionRepository;
+    private CurriculumCacheService curriculumCacheService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCurriculumCacheService(CurriculumCacheService curriculumCacheService) {
+        this.curriculumCacheService = curriculumCacheService;
+    }
+
+    private void evictCurriculumCache(Long courseId) {
+        if (curriculumCacheService != null) {
+            curriculumCacheService.evictCourseCurriculum(courseId);
+        }
+    }
 
     @Override
     @Transactional
@@ -45,6 +57,7 @@ public class SectionAdminServiceImpl implements SectionAdminService {
                 .build();
 
         CourseSection savedSection = sectionRepository.save(section);
+        evictCurriculumCache(courseId);
         return mapToSectionRes(savedSection);
     }
 
@@ -76,6 +89,7 @@ public class SectionAdminServiceImpl implements SectionAdminService {
         section.setStatus(req.getStatus());
 
         CourseSection updatedSection = sectionRepository.save(section);
+        evictCurriculumCache(updatedSection.getCourse().getId());
         return mapToSectionRes(updatedSection);
     }
 
@@ -91,7 +105,9 @@ public class SectionAdminServiceImpl implements SectionAdminService {
             throw new AppException(ErrorCode.SECTION_HAS_LESSONS);
         }
 
+        Long courseId = section.getCourse().getId();
         sectionRepository.delete(section);
+        evictCurriculumCache(courseId);
     }
 
     private void checkDataIsolation(Course course) {
