@@ -4039,3 +4039,22 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 2. Dùng truy vấn 1 dòng `findPreviousPublishedLessonIds` / `findNextPublishedLessonIds` để giữ điều hướng Trước/Sau xuyên section và `findProgressSummariesByUserIdAndLessonIds` chỉ lấy tiến độ cho các bài trên trang hiện tại.
 3. Cache metadata khóa học đã publish theo version (`CurriculumCacheService`: key `learning:curriculum:page:{courseId}:v{ver}:p{page}:s{size}`, TTL `300s`), tuyệt đối không cache tiến độ cá nhân, và tăng version khi cập nhật course/section/lesson.
 4. Cập nhật `LearningCurriculumSidebar.vue` & `LessonLearningPage.vue` với phân trang Trước/Sau và nút `Thử lại`; kiểm thử Backend (`13/13 PASS`), Frontend (`15/15 PASS`, `vite build PASS`) và suppress `CVE-2026-59313` (không dùng SSE).
+
+
+---
+
+### Bug #111: Race Condition on Automatic `sortOrder` Allocation (`MAX(sortOrder) + 1`) (#567)
+
+- **Ngày phát hiện:** 26/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟡 Medium (Concurrency: `SectionAdminServiceImpl.createSection()` và `LessonAdminServiceImpl.createLesson()` đọc `MAX(sortOrder) + 1` rồi mới `save()`, khiến hai request tạo chương/bài học đồng thời trong cùng khóa học hoặc cùng chương đọc cùng một giá trị `MAX` và ghi đè/trùng `sortOrder` dưới mức cô lập `REPEATABLE READ` của MariaDB)
+- **Thành phần ảnh hưởng:**
+  - [`CourseRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseRepository.java), [`CourseSectionRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseSectionRepository.java), [`LessonRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/LessonRepository.java)
+  - [`SectionAdminServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/service/SectionAdminServiceImpl.java), [`LessonAdminServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/service/LessonAdminServiceImpl.java)
+  - [`CourseAuthoringConcurrencyIT.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_course/service/CourseAuthoringConcurrencyIT.java), [`CourseAuthoringConcurrencyMariaDbIT.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/CourseAuthoringConcurrencyMariaDbIT.java)
+
+**Cách fix:**
+1. Thêm `findByIdForUpdate(Long id)` với `@Lock(LockModeType.PESSIMISTIC_WRITE)` vào `CourseRepository` và `CourseSectionRepository`.
+2. Khóa bản ghi cha (`Course` trong `createSection()`, `CourseSection` trong `createLesson()`) ngay đầu `@Transactional` trước mọi `SELECT` khác và dùng `saveAndFlush(...)` để các transaction đồng thời tuần tự hóa sạch sẽ trước khi tạo MVCC snapshot trong MariaDB `REPEATABLE READ`.
+3. Bổ sung sắp xếp xác định `ORDER BY sortOrder ASC, id ASC` vào `findByCourseIdOrderBySortOrderAsc` và `findBySectionIdOrderBySortOrderAsc`, giữ nguyên `sortOrder` tường minh do caller truyền và toàn vẹn rollback.
+4. Bổ sung `CourseAuthoringConcurrencyIT` (H2) và `CourseAuthoringConcurrencyMariaDbIT` (MariaDB) -> **49/49 PASS**.
