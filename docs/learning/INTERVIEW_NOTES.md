@@ -7584,3 +7584,14 @@ Trả lời:
   - `findPreviousPublishedLessonIds`: lọc các bài có tuple nhỏ hơn bài hiện tại, sắp xếp giảm dần và lấy 1 dòng đầu.
   - `findNextPublishedLessonIds`: lọc các bài có tuple lớn hơn bài hiện tại, sắp xếp tăng dần và lấy 1 dòng đầu.
 - Khi client không truyền `page`, dùng thêm 1 scalar `COUNT` (`countPublishedLessonsBefore / size`) để tự mở đúng trang chứa bài học hiện tại.
+
+
+---
+
+## Concurrent Section & Lesson `sortOrder` Allocation (#567)
+
+#### Câu 1: Vì sao `SELECT ... FOR UPDATE` trên bản ghi cha (`Course` / `CourseSection`) giúp `MAX(sortOrder) + 1` an toàn trên MariaDB `REPEATABLE READ`?
+
+Trả lời:
+- Khóa `PESSIMISTIC_WRITE` trên bản ghi cha buộc các transaction tạo section trong cùng course (hoặc lesson trong cùng section) phải chạy tuần tự.
+- Quan trọng hơn, vì `findByIdForUpdate` là câu lệnh DB **đầu tiên** trong transaction, transaction đến sau bị chặn trước khi InnoDB khởi tạo MVCC read-view; đến khi lấy được khóa, nó đọc được toàn bộ bản ghi đã commit từ transaction trước và tính `MAX(sortOrder) + 1` chính xác tuyệt đối, không bị trùng hay mất dữ liệu khi rollback.

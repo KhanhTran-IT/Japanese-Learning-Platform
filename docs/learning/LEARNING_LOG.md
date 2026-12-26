@@ -9347,3 +9347,37 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Chỉ cache metadata cấp khóa học theo version, không cache tiến độ cá nhân dưới key chung
 - [x] Frontend hỗ trợ phân trang, loading, empty, error và retry
 - [x] Backend (13/13) + Frontend (15/15) + `vite build` pass 100%
+
+
+---
+
+### 26/12/2026 - Cấp phát `sortOrder` an toàn đồng thời cho Section & Lesson (#567)
+
+### 1. Mục tiêu
+
+- Loại bỏ race condition `MAX(sortOrder) + 1` khi tạo nhiều section trong cùng course hoặc nhiều lesson trong cùng section đồng thời.
+- Giữ nguyên `sortOrder` tường minh do caller cung cấp, hành vi cập nhật hiện có, thứ tự curriculum xác định (`sortOrder ASC, id ASC`), và an toàn rollback trên MariaDB `REPEATABLE READ`.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`CourseRepository`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseRepository.java) & [`CourseSectionRepository`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/CourseSectionRepository.java): `findByIdForUpdate` (`PESSIMISTIC_WRITE`).
+- [`SectionAdminServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/service/SectionAdminServiceImpl.java) & [`LessonAdminServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/service/LessonAdminServiceImpl.java): khóa bản ghi cha ngay đầu transaction + `saveAndFlush(...)`.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- `mvn test -Dtest=CourseAuthoringConcurrencyIT,CourseAdminServiceImplTest,CourseRepositoryTest` -> **49/49 passed**.
+- Đã bổ sung `CourseAuthoringConcurrencyMariaDbIT` cho MariaDB CI (`RUN_MARIADB_IT=true`).
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Khóa bản ghi cha (`Course` / `CourseSection`) bằng `PESSIMISTIC_WRITE` trước khi đọc `MAX(sortOrder)`
+- [x] Giữ nguyên `sortOrder` tường minh khi tạo và cập nhật
+- [x] Sắp xếp xác định `sortOrder ASC, id ASC` cho section và lesson
+- [x] Rollback transaction lỗi (ví dụ trùng `slug`) không làm mất dữ liệu hay lệch `sortOrder`
+- [x] Concurrency + unit + repository tests (49/49) pass 100%

@@ -12587,3 +12587,17 @@ Khi bảng xếp hạng hỗ trợ phân trang (`ORDER BY totalXp DESC, id ASC`)
 2. **Versioned Cache Key Invalidation (`INCR`)**:
    - Thay vì dùng `KEYS`/`SCAN` để xóa nhiều key phân trang `p0`, `p1`, `p2`... khi giáo viên/admin chỉnh sửa khóa học, ta lưu một số nguyên `learning:curriculum:ver:{courseId}` và nhúng `:v{ver}` vào key từng trang.
    - Khi có thay đổi cấu trúc/trạng thái/thứ tự, chỉ cần 1 lệnh Redis `INCR` là toàn bộ cache cũ của khóa học đó lập tức hết hiệu lực trên mọi instance.
+
+
+---
+
+## 281. Parent-Row Pessimistic Locking Under MariaDB `REPEATABLE READ` 🟢
+
+### Khái niệm là gì?
+
+1. **Vì sao phải khóa bản ghi cha ở câu SQL ĐẦU TIÊN trong transaction?**
+   - Trong InnoDB (`REPEATABLE READ`), MVCC snapshot của một transaction được tạo tại thời điểm thực thi câu `SELECT` nhất quán (non-locking) **đầu tiên**.
+   - Nếu Transaction B chạy một `SELECT` thường rồi mới chạy `SELECT ... FOR UPDATE`, snapshot cũ vẫn giữ nguyên, khiến `SELECT MAX(sort_order)` sau đó không thấy dữ liệu Transaction A vừa commit!
+   - Khi đặt `findByIdForUpdate()` (`SELECT ... FOR UPDATE`) làm câu lệnh **đầu tiên** của `@Transactional`, Transaction B bị chặn trước khi tạo snapshot; sau khi Transaction A commit và nhả khóa, Transaction B mới đọc dữ liệu mới nhất nên `MAX(sortOrder) + 1` luôn chính xác và liên tục `1, 2, ..., N`.
+2. **Ưu điểm so với Unique Constraint cứng trên `(section_id, sort_order)`**:
+   - Không làm vỡ luồng reorder hoặc gán `sortOrder` tường minh khi admin/teacher sắp xếp lại thứ tự, đồng thời rollback tự động trả lại trạng thái trước đó không để lại lỗ hổng counter.
