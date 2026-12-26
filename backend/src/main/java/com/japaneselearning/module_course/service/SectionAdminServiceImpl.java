@@ -41,7 +41,8 @@ public class SectionAdminServiceImpl implements SectionAdminService {
     @Override
     @Transactional
     public SectionRes createSection(Long courseId, SectionCreateReq req) {
-        Course course = courseRepository.findById(courseId)
+        // Lock parent course row first so concurrent section creations serialize cleanly under MariaDB REPEATABLE READ
+        Course course = courseRepository.findByIdForUpdate(courseId)
                 .orElseThrow(() -> new AppException(ErrorCode.COURSE_NOT_FOUND));
 
         checkDataIsolation(course);
@@ -56,7 +57,7 @@ public class SectionAdminServiceImpl implements SectionAdminService {
                 .status(CourseStatus.DRAFT) // Mặc định khi tạo mới
                 .build();
 
-        CourseSection savedSection = sectionRepository.save(section);
+        CourseSection savedSection = sectionRepository.saveAndFlush(section);
         evictCurriculumCache(courseId);
         return mapToSectionRes(savedSection);
     }

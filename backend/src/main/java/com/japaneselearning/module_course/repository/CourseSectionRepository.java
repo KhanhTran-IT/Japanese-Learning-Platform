@@ -1,7 +1,10 @@
 package com.japaneselearning.module_course.repository;
 
 import com.japaneselearning.module_course.entity.CourseSection;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -11,7 +14,8 @@ import java.util.Optional;
 
 @Repository
 public interface CourseSectionRepository extends JpaRepository<CourseSection, Long> {
-    List<CourseSection> findByCourseIdOrderBySortOrderAsc(Long courseId);
+    @Query("SELECT s FROM CourseSection s WHERE s.course.id = :courseId ORDER BY s.sortOrder ASC, s.id ASC")
+    List<CourseSection> findByCourseIdOrderBySortOrderAsc(@Param("courseId") Long courseId);
     List<CourseSection> findByCourseIdAndStatusOrderBySortOrderAsc(Long courseId, com.japaneselearning.module_course.enums.CourseStatus status);
     long countByCourseId(Long courseId);
     boolean existsByCourseIdAndStatus(Long courseId, com.japaneselearning.module_course.enums.CourseStatus status);
@@ -21,6 +25,11 @@ public interface CourseSectionRepository extends JpaRepository<CourseSection, Lo
 
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"course.teacher"})
     Optional<CourseSection> findById(Long id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @EntityGraph(attributePaths = {"course", "course.teacher"})
+    @Query("SELECT s FROM CourseSection s WHERE s.id = :id")
+    Optional<CourseSection> findByIdForUpdate(@Param("id") Long id);
 
     /**
      * Lightweight projection for curriculum section assembly.

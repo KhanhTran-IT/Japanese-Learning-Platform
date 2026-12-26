@@ -12,7 +12,8 @@ import java.util.Optional;
 @Repository
 public interface LessonRepository extends JpaRepository<Lesson, Long> {
     List<Lesson> findByCourseIdOrderBySortOrderAsc(Long courseId);
-    List<Lesson> findBySectionIdOrderBySortOrderAsc(Long sectionId);
+    @Query("SELECT l FROM Lesson l WHERE l.section.id = :sectionId ORDER BY l.sortOrder ASC, l.id ASC")
+    List<Lesson> findBySectionIdOrderBySortOrderAsc(@org.springframework.data.repository.query.Param("sectionId") Long sectionId);
     Optional<Lesson> findByCourseIdAndSlug(Long courseId, String slug);
     boolean existsByCourseIdAndSlug(Long courseId, String slug);
     long countByCourseId(Long courseId);

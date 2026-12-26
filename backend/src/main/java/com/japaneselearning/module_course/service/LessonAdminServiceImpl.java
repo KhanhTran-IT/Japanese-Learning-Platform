@@ -43,7 +43,8 @@ public class LessonAdminServiceImpl implements LessonAdminService {
     @Override
     @Transactional
     public LessonRes createLesson(Long sectionId, LessonCreateReq req) {
-        CourseSection section = sectionRepository.findById(sectionId)
+        // Lock parent section row first so concurrent lesson creations serialize cleanly under MariaDB REPEATABLE READ
+        CourseSection section = sectionRepository.findByIdForUpdate(sectionId)
                 .orElseThrow(() -> new AppException(ErrorCode.SECTION_NOT_FOUND));
 
         checkDataIsolation(section.getCourse());
@@ -70,7 +71,7 @@ public class LessonAdminServiceImpl implements LessonAdminService {
                 .status(CourseStatus.DRAFT) // Mặc định khi tạo mới
                 .build();
 
-        Lesson savedLesson = lessonRepository.save(lesson);
+        Lesson savedLesson = lessonRepository.saveAndFlush(lesson);
         syncCourseTotals(section.getCourse());
         evictCurriculumCache(section.getCourse().getId());
         return mapToLessonRes(savedLesson);
