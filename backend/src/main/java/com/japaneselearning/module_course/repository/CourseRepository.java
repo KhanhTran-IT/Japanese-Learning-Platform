@@ -3,10 +3,12 @@ package com.japaneselearning.module_course.repository;
 import com.japaneselearning.module_course.entity.Course;
 import com.japaneselearning.module_course.enums.CourseLevel;
 import com.japaneselearning.module_course.enums.CourseStatus;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -79,6 +81,11 @@ public interface CourseRepository extends JpaRepository<Course, Long>, CourseRep
 
     @EntityGraph(attributePaths = {"teacher"})
     Optional<Course> findById(Long id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @EntityGraph(attributePaths = {"teacher"})
+    @Query("SELECT c FROM Course c WHERE c.id = :id")
+    Optional<Course> findByIdForUpdate(@Param("id") Long id);
 
     @EntityGraph(attributePaths = {"teacher"})
     Page<Course> findByTeacherEmail(String email, Pageable pageable);
