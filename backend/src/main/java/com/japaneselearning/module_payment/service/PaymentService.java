@@ -12,6 +12,8 @@ public interface PaymentService {
 
     PaymentInitRes createPayment(PaymentCreateReq req);
 
+    PaymentInitRes createPayment(PaymentCreateReq req, String clientIp);
+
     VnPayIpnResponse handleVnPayIpn(Map<String, String> allParams);
 
     PaymentRes handleGenericWebhook(PaymentMethod method, Map<String, String> params, String rawBody, String signature);

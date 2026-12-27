@@ -85,7 +85,10 @@ public class VnPayPaymentGateway implements PaymentGateway {
                     : command.getReturnUrl();
         }
         vnpParams.put("vnp_ReturnUrl", resolvedReturnUrl);
-        vnpParams.put("vnp_IpAddr", command.getClientIp() != null ? command.getClientIp() : "127.0.0.1");
+        String effectiveIp = (command.getClientIp() != null && !command.getClientIp().isBlank())
+                ? command.getClientIp().trim()
+                : "127.0.0.1";
+        vnpParams.put("vnp_IpAddr", effectiveIp);
         vnpParams.put("vnp_CreateDate", createDate);
         vnpParams.put("vnp_ExpireDate", expireDate);
 

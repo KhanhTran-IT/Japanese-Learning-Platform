@@ -1,11 +1,13 @@
 package com.japaneselearning.module_payment.controller;
 
 import com.japaneselearning.common.response.ApiResponse;
+import com.japaneselearning.common.security.TrustedClientIpResolver;
 import com.japaneselearning.module_payment.dto.*;
 import com.japaneselearning.module_payment.enums.PaymentMethod;
 import com.japaneselearning.module_payment.service.PaymentService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -20,12 +22,17 @@ import java.util.Map;
 public class PaymentController {
 
     private final PaymentService paymentService;
+    private final TrustedClientIpResolver clientIpResolver;
 
     @PostMapping("/create")
     @PreAuthorize("hasRole('STUDENT')")
     @Operation(summary = "Initiate payment", description = "Generates a payment initiation URL (e.g., VNPay redirect) for a pending student order")
-    public ApiResponse<PaymentInitRes> createPayment(@Valid @RequestBody PaymentCreateReq req) {
-        PaymentInitRes res = paymentService.createPayment(req);
+    public ApiResponse<PaymentInitRes> createPayment(
+            @Valid @RequestBody PaymentCreateReq req,
+            HttpServletRequest httpRequest
+    ) {
+        String resolvedClientIp = clientIpResolver.resolve(httpRequest);
+        PaymentInitRes res = paymentService.createPayment(req, resolvedClientIp);
         return ApiResponse.success("Khởi tạo thanh toán thành công", res);
     }
 

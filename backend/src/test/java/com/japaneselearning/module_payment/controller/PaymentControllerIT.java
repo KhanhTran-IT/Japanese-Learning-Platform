@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.japaneselearning.common.exception.AppException;
 import com.japaneselearning.common.exception.ErrorCode;
 import com.japaneselearning.module_order.enums.OrderStatus;
+import com.japaneselearning.module_payment.dto.PaymentCreateReq;
+import com.japaneselearning.module_payment.dto.PaymentInitRes;
 import com.japaneselearning.module_payment.dto.PaymentRes;
 import com.japaneselearning.module_payment.dto.PaymentSimulateReq;
 import com.japaneselearning.module_payment.enums.PaymentMethod;
@@ -229,5 +231,37 @@ class PaymentControllerIT {
                 .andExpect(jsonPath("$.code").value(1000))
                 .andExpect(jsonPath("$.result.orderStatus").value("PAID"))
                 .andExpect(jsonPath("$.result.paymentMethod").value("VNPAY"));
+    }
+
+    @Test
+    @WithMockUser(username = "student@example.com", roles = "STUDENT")
+    @DisplayName("POST /api/v1/payments/create: Resolves direct remoteAddr and ignores spoofed forwarding headers by default")
+    void createPayment_DirectClientAndSpoofedHeaders_ForwardsResolvedIp() throws Exception {
+        PaymentCreateReq req = PaymentCreateReq.builder()
+                .orderId(1L)
+                .paymentMethod(PaymentMethod.VNPAY)
+                .build();
+
+        PaymentInitRes res = PaymentInitRes.builder()
+                .orderId(1L)
+                .orderCode("ORD-1")
+                .paymentMethod(PaymentMethod.VNPAY)
+                .paymentUrl("https://sandbox.vnpayment.vn/pay?vnp_IpAddr=203.0.113.25")
+                .build();
+
+        when(paymentService.createPayment(eq(req), eq("203.0.113.25"))).thenReturn(res);
+
+        mockMvc.perform(post("/api/v1/payments/create")
+                        .with(request -> {
+                            request.setRemoteAddr("203.0.113.25");
+                            return request;
+                        })
+                        .header("X-Forwarded-For", "198.51.100.99")
+                        .header("Forwarded", "for=198.51.100.88")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(1000))
+                .andExpect(jsonPath("$.result.orderId").value(1));
     }
 }

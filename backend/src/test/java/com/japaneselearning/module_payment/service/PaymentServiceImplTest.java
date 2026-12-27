@@ -578,4 +578,40 @@ class PaymentServiceImplTest {
         verify(orderRepository, never()).save(any());
         verify(paymentRepository, never()).save(any());
     }
+
+    @Test
+    @DisplayName("createPayment: Chuyển tiếp IPv4/IPv6 đã resolve vào PaymentInitCommand và fallback 127.0.0.1 khi null/unknown")
+    void createPayment_ForwardsResolvedClientIpAndFallsBackSafely() {
+        PaymentGateway gateway = mock(PaymentGateway.class);
+        when(gatewayRegistry.getGateway(PaymentMethod.VNPAY)).thenReturn(gateway);
+        when(userRepository.findByEmail("student@example.com")).thenReturn(Optional.of(student));
+        when(orderRepository.findById(1000L)).thenReturn(Optional.of(pendingOrder));
+        when(orderRepository.findByIdForUpdate(1000L)).thenReturn(Optional.of(pendingOrder));
+        when(paymentRepository.findByPendingOrderId(1000L)).thenReturn(Optional.empty());
+        when(gateway.initPayment(any(PaymentInitCommand.class))).thenAnswer(inv -> {
+            PaymentInitCommand cmd = inv.getArgument(0);
+            return PaymentInitResult.builder()
+                    .paymentUrl("https://sandbox.vnpayment.vn/pay?vnp_IpAddr=" + cmd.getClientIp())
+                    .transactionCode("VNP-IP-TEST")
+                    .paymentMethod(PaymentMethod.VNPAY)
+                    .paymentProvider("VNPAY")
+                    .amount(cmd.getAmount())
+                    .build();
+        });
+        when(paymentRepository.saveAndFlush(any(Payment.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        PaymentCreateReq req = PaymentCreateReq.builder()
+                .orderId(1000L)
+                .paymentMethod(PaymentMethod.VNPAY)
+                .build();
+
+        PaymentInitRes ipv4Res = paymentService.createPayment(req, "203.0.113.42");
+        assertThat(ipv4Res.getPaymentUrl()).contains("vnp_IpAddr=203.0.113.42");
+
+        PaymentInitRes ipv6Res = paymentService.createPayment(req, "2001:db8::42");
+        assertThat(ipv6Res.getPaymentUrl()).contains("vnp_IpAddr=2001:db8::42");
+
+        PaymentInitRes fallbackRes = paymentService.createPayment(req, "unknown");
+        assertThat(fallbackRes.getPaymentUrl()).contains("vnp_IpAddr=127.0.0.1");
+    }
 }

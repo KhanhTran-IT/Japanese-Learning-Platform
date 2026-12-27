@@ -132,6 +132,11 @@ public class PaymentServiceImpl implements PaymentService {
 
     @Override
     public PaymentInitRes createPayment(PaymentCreateReq req) {
+        return createPayment(req, null);
+    }
+
+    @Override
+    public PaymentInitRes createPayment(PaymentCreateReq req, String clientIp) {
         if (req.getPaymentMethod() == PaymentMethod.SIMULATION) {
             ensureSimulationAllowed();
         }
@@ -152,7 +157,7 @@ public class PaymentServiceImpl implements PaymentService {
                 .orderCode(prepared.orderCode())
                 .amount(prepared.amount())
                 .orderInfo("Thanh toan don hang " + prepared.orderCode())
-                .clientIp("127.0.0.1")
+                .clientIp(resolveEffectiveClientIp(clientIp))
                 .returnUrl(validatedReturnUrl)
                 .build();
 
@@ -669,6 +674,17 @@ public class PaymentServiceImpl implements PaymentService {
                 }
             }
         }
+    }
+
+    private String resolveEffectiveClientIp(String clientIp) {
+        if (clientIp == null) {
+            return "127.0.0.1";
+        }
+        String trimmed = clientIp.trim();
+        if (trimmed.isEmpty() || "unknown".equalsIgnoreCase(trimmed)) {
+            return "127.0.0.1";
+        }
+        return trimmed;
     }
 
     private boolean isWebhookAmountValid(BigDecimal webhookAmount, BigDecimal expectedAmount) {
