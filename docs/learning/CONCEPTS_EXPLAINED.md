@@ -12601,3 +12601,16 @@ Khi bảng xếp hạng hỗ trợ phân trang (`ORDER BY totalXp DESC, id ASC`)
    - Khi đặt `findByIdForUpdate()` (`SELECT ... FOR UPDATE`) làm câu lệnh **đầu tiên** của `@Transactional`, Transaction B bị chặn trước khi tạo snapshot; sau khi Transaction A commit và nhả khóa, Transaction B mới đọc dữ liệu mới nhất nên `MAX(sortOrder) + 1` luôn chính xác và liên tục `1, 2, ..., N`.
 2. **Ưu điểm so với Unique Constraint cứng trên `(section_id, sort_order)`**:
    - Không làm vỡ luồng reorder hoặc gán `sortOrder` tường minh khi admin/teacher sắp xếp lại thứ tự, đồng thời rollback tự động trả lại trạng thái trước đó không để lại lỗ hổng counter.
+
+
+---
+
+## 282. Forwarding Trusted Client IP Across Controller–Gateway Boundaries 🟢
+
+### Khái niệm là gì?
+
+1. **Resolve tại ranh giới HTTP Controller, không đọc raw headers ở tầng Service**:
+   - Service (`PaymentServiceImpl`) không nên phụ thuộc trực tiếp vào `HttpServletRequest` hay tự đọc `X-Forwarded-For`.
+   - Giải quyết IP một lần tại `PaymentController` thông qua `TrustedClientIpResolver` dùng chung (đã cấu hình `trust-forwarded-headers` và `trusted-proxies` CIDR) rồi truyền giá trị `resolvedClientIp` thuần túy vào `PaymentService.createPayment(req, clientIp)` giúp giữ ranh giới kiến trúc sạch, dễ kiểm thử đơn vị và không thể bị bypass.
+2. **Bảo toàn Idempotency & Gateway Contract**:
+   - Khi học viên gửi lại yêu cầu khởi tạo thanh toán cho cùng đơn hàng `PENDING`, bản ghi `Payment` đã tạo vẫn trả về `paymentUrl` cũ (idempotent), còn các yêu cầu mới luôn nhúng `vnp_IpAddr` đúng IP thật (IPv4/IPv6) của người dùng cuối.

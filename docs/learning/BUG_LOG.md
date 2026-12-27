@@ -4058,3 +4058,20 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 2. Khóa bản ghi cha (`Course` trong `createSection()`, `CourseSection` trong `createLesson()`) ngay đầu `@Transactional` trước mọi `SELECT` khác và dùng `saveAndFlush(...)` để các transaction đồng thời tuần tự hóa sạch sẽ trước khi tạo MVCC snapshot trong MariaDB `REPEATABLE READ`.
 3. Bổ sung sắp xếp xác định `ORDER BY sortOrder ASC, id ASC` vào `findByCourseIdOrderBySortOrderAsc` và `findBySectionIdOrderBySortOrderAsc`, giữ nguyên `sortOrder` tường minh do caller truyền và toàn vẹn rollback.
 4. Bổ sung `CourseAuthoringConcurrencyIT` (H2) và `CourseAuthoringConcurrencyMariaDbIT` (MariaDB) -> **49/49 PASS**.
+
+
+---
+
+### Bug #112: Hardcoded `127.0.0.1` Client IP in Payment Gateway Initiation (#570)
+
+- **Ngày phát hiện:** 27/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟡 Medium (Security & Payment Integrity: `PaymentServiceImpl.createPayment()` gán cứng `clientIp("127.0.0.1")` trong `PaymentInitCommand`, khiến mọi giao dịch VNPay đều gửi `vnp_IpAddr=127.0.0.1` thay vì IP thật đã xác thực của học viên)
+- **Thành phần ảnh hưởng:**
+  - [`PaymentController.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/controller/PaymentController.java), [`PaymentService.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/service/PaymentService.java), [`PaymentServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/service/PaymentServiceImpl.java), [`VnPayPaymentGateway.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/gateway/vnpay/VnPayPaymentGateway.java)
+  - [`PaymentClientIpForwardingIT.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_payment/service/PaymentClientIpForwardingIT.java), [`PaymentControllerIT.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_payment/controller/PaymentControllerIT.java), [`PaymentServiceImplTest.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_payment/service/PaymentServiceImplTest.java)
+
+**Cách fix:**
+1. Inject `TrustedClientIpResolver` vào `PaymentController.createPayment()` để resolve IP tin cậy ngay tại ranh giới controller (tuyệt đối không tin `X-Forwarded-For` / `Forwarded` từ client trực tiếp không tin cậy).
+2. Bổ sung `PaymentService.createPayment(PaymentCreateReq req, String clientIp)` (giữ nguyên overload `createPayment(req)` tương thích ngược) và `resolveEffectiveClientIp(clientIp)` trong `PaymentServiceImpl` để truyền IP đã resolve vào `PaymentInitCommand`, fallback an toàn về `127.0.0.1` khi `null`/rỗng/`unknown`.
+3. Giữ nguyên idempotency và `returnUrl` allow-list validation; bổ sung unit, controller, và integration tests (IPv4/IPv6 trực tiếp, proxy tin cậy, header giả mạo, kiểm tra `vnp_IpAddr` trong URL VNPay) -> **34/34 PASS**.
