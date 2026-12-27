@@ -7595,3 +7595,13 @@ Trả lời:
 Trả lời:
 - Khóa `PESSIMISTIC_WRITE` trên bản ghi cha buộc các transaction tạo section trong cùng course (hoặc lesson trong cùng section) phải chạy tuần tự.
 - Quan trọng hơn, vì `findByIdForUpdate` là câu lệnh DB **đầu tiên** trong transaction, transaction đến sau bị chặn trước khi InnoDB khởi tạo MVCC read-view; đến khi lấy được khóa, nó đọc được toàn bộ bản ghi đã commit từ transaction trước và tính `MAX(sortOrder) + 1` chính xác tuyệt đối, không bị trùng hay mất dữ liệu khi rollback.
+
+
+---
+
+## Trusted Client IP Forwarding in Payment Initiation (#570)
+
+#### Câu 1: Vì sao nên resolve `TrustedClientIpResolver` ở `PaymentController` rồi truyền `clientIp` vào `PaymentService`, thay vì để `PaymentServiceImpl` tự đọc `X-Forwarded-For`?
+
+Trả lời:
+- Tầng service nên độc lập với `HttpServletRequest` và logic tin cậy proxy. Khi dùng chung `TrustedClientIpResolver` tại `PaymentController`, toàn bộ hệ thống (rate limit đăng nhập, correlation logging, audit log, và thanh toán VNPay) dùng đúng một nguồn sự thật cho IP khách hàng: bỏ qua header giả mạo từ client trực tiếp, chỉ duyệt hop từ phải sang trái khi `remoteAddr` thuộc CIDR proxy tin cậy, và fallback an toàn về `127.0.0.1` nếu không có HTTP context.

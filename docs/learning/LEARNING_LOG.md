@@ -9381,3 +9381,36 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Sắp xếp xác định `sortOrder ASC, id ASC` cho section và lesson
 - [x] Rollback transaction lỗi (ví dụ trùng `slug`) không làm mất dữ liệu hay lệch `sortOrder`
 - [x] Concurrency + unit + repository tests (49/49) pass 100%
+
+
+---
+
+### 27/12/2026 - Chuyển tiếp Trusted Client IP vào Payment Gateway (#570)
+
+### 1. Mục tiêu
+
+- Thay thế giá trị `127.0.0.1` hardcoded trong `PaymentServiceImpl.createPayment()` bằng IP khách hàng đã xác thực qua `TrustedClientIpResolver`.
+- Không tin cậy `X-Forwarded-For` / `Forwarded` từ client trực tiếp, giữ nguyên `returnUrl` validation và idempotency khi khởi tạo thanh toán VNPay.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`PaymentController`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/controller/PaymentController.java): gọi `TrustedClientIpResolver.resolve(httpRequest)` tại controller boundary rồi truyền `resolvedClientIp` xuống `PaymentService`.
+- [`PaymentServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/service/PaymentServiceImpl.java) & [`VnPayPaymentGateway`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_payment/gateway/vnpay/VnPayPaymentGateway.java): chuẩn hóa `resolveEffectiveClientIp` trước khi điền `vnp_IpAddr`.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- `mvn test -Dtest=PaymentClientIpForwardingIT,PaymentControllerIT,PaymentServiceImplTest,PaymentInitiationConcurrencyIT` -> **34/34 passed**.
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Dùng chung `TrustedClientIpResolver` như `AuthController` và `CorrelationIdFilter`
+- [x] Bỏ qua header `X-Forwarded-For` / `Forwarded` giả mạo từ client không tin cậy
+- [x] Hỗ trợ cả IPv4 và IPv6 qua trusted reverse proxy
+- [x] Giữ nguyên idempotency và `returnUrl` allow-list validation
+- [x] Unit + Controller + Integration tests (34/34) pass 100%
