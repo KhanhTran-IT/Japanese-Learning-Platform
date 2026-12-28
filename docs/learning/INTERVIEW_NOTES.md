@@ -7605,3 +7605,15 @@ Trả lời:
 
 Trả lời:
 - Tầng service nên độc lập với `HttpServletRequest` và logic tin cậy proxy. Khi dùng chung `TrustedClientIpResolver` tại `PaymentController`, toàn bộ hệ thống (rate limit đăng nhập, correlation logging, audit log, và thanh toán VNPay) dùng đúng một nguồn sự thật cho IP khách hàng: bỏ qua header giả mạo từ client trực tiếp, chỉ duyệt hop từ phải sang trái khi `remoteAddr` thuộc CIDR proxy tin cậy, và fallback an toàn về `127.0.0.1` nếu không có HTTP context.
+
+
+---
+
+## Monotonic Curriculum Cache Version Invalidation (#573)
+
+#### Câu 1: Vì sao dùng Redis `INCR` cho versioned cache key lại có thể gây stale cache ở lần eviction đầu tiên nếu không khởi tạo key bằng `SETNX` (`setIfAbsent`)?
+
+Trả lời:
+- Vì trong Redis, `INCR` trên một key chưa tồn tại sẽ coi giá trị ban đầu là `0` và trả về `1`.
+- Nếu code đọc mặc định trả về `v1` khi key chưa tồn tại và lưu dữ liệu dưới key `:v1`, thì lần gọi `evict` đầu tiên chỉ dùng `INCR` sẽ đưa version key từ `null` thành `1` — trùng đúng với `:v1` đang chứa dữ liệu cũ!
+- Gọi `setIfAbsent(key, "1")` trước `increment(key)` (và ở bước khởi tạo đọc) đảm bảo key luôn bắt đầu từ `1` và lần eviction đầu tiên luôn nhảy sang `>= 2`.

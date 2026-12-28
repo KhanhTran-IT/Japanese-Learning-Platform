@@ -9414,3 +9414,35 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Hỗ trợ cả IPv4 và IPv6 qua trusted reverse proxy
 - [x] Giữ nguyên idempotency và `returnUrl` allow-list validation
 - [x] Unit + Controller + Integration tests (34/34) pass 100%
+
+
+---
+
+### 28/12/2026 - Sửa lỗi khởi tạo & tăng đơn điệu Curriculum Cache Version (#573)
+
+### 1. Mục tiêu
+
+- Đảm bảo version cache `learning:curriculum:ver:{courseId}` trong `CurriculumCacheService` được khởi tạo và tăng đơn điệu để lần eviction đầu tiên sau cache miss/population không bao giờ dùng lại `v1`.
+- Giữ nguyên khả năng fallback về database khi Redis gặp sự cố và không thay đổi các module không liên quan.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`CurriculumCacheService`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/service/CurriculumCacheService.java): dùng `setIfAbsent(versionKey, "1")` trước `increment(versionKey)` trong `evictCourseCurriculum()` và trong `getCurrentVersion()` khi key chưa tồn tại, kèm `parsePositiveVersion()` để lọc giá trị sai định dạng hoặc `<= 0`.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- `mvn test -Dtest=CurriculumCacheServiceTest,LearningServiceImplTest` -> **8/8 passed** (5 unit tests trong `CurriculumCacheServiceTest` + 3 trong `LearningServiceImplTest`).
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Khởi tạo version `v1` bằng `setIfAbsent` khi key chưa tồn tại
+- [x] Eviction đầu tiên luôn tăng version lên `>= 2`, các lần sau tăng đơn điệu
+- [x] Xử lý an toàn version thiếu, rỗng, không phải số, hoặc `<= 0`
+- [x] Giữ nguyên fallback về DB khi Redis lỗi
+- [x] Unit tests (`8/8`) pass 100%
