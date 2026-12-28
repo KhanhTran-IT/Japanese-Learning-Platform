@@ -12614,3 +12614,16 @@ Khi bảng xếp hạng hỗ trợ phân trang (`ORDER BY totalXp DESC, id ASC`)
    - Giải quyết IP một lần tại `PaymentController` thông qua `TrustedClientIpResolver` dùng chung (đã cấu hình `trust-forwarded-headers` và `trusted-proxies` CIDR) rồi truyền giá trị `resolvedClientIp` thuần túy vào `PaymentService.createPayment(req, clientIp)` giúp giữ ranh giới kiến trúc sạch, dễ kiểm thử đơn vị và không thể bị bypass.
 2. **Bảo toàn Idempotency & Gateway Contract**:
    - Khi học viên gửi lại yêu cầu khởi tạo thanh toán cho cùng đơn hàng `PENDING`, bản ghi `Payment` đã tạo vẫn trả về `paymentUrl` cũ (idempotent), còn các yêu cầu mới luôn nhúng `vnp_IpAddr` đúng IP thật (IPv4/IPv6) của người dùng cuối.
+
+
+---
+
+## 283. Monotonic Redis Cache Version Initialization (`SETNX` + `INCR`) 🟢
+
+### Khái niệm là gì?
+
+1. **Bẫy `INCR` trên key chưa tồn tại khi mặc định read là `v1`**:
+   - Nếu tầng đọc quy ước "chưa có version key -> coi như `v1`" và ghi cache vào `:v1`, nhưng tầng xóa cache lại chỉ gọi `INCR key`, thì trong Redis lệnh `INCR` trên key chưa tồn tại sẽ khởi tạo key bằng `0 + 1 = 1` (`:v1`), vô tình giữ nguyên đúng version cũ!
+2. **Cách khắc phục nguyên tử (`setIfAbsent("1")` + `increment`)**:
+   - Khi đọc chưa thấy key: dùng `setIfAbsent(key, "1")` (tương đương `SETNX`) để neo key ở `"1"` (nếu thread khác vừa ghi/tăng trước thì đọc lại giá trị mới).
+   - Khi xóa cache (`evict`): luôn chạy `setIfAbsent(key, "1")` rồi mới `increment(key)`. Nhờ vậy nếu key chưa tồn tại sẽ thành `"1" -> "2"`, còn nếu đã là `"1"` thì `setIfAbsent` bỏ qua và `increment` tăng lên `"2"`, đảm bảo version luôn tăng đơn điệu và không bao giờ tái sử dụng `v1`.

@@ -4075,3 +4075,20 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 1. Inject `TrustedClientIpResolver` vào `PaymentController.createPayment()` để resolve IP tin cậy ngay tại ranh giới controller (tuyệt đối không tin `X-Forwarded-For` / `Forwarded` từ client trực tiếp không tin cậy).
 2. Bổ sung `PaymentService.createPayment(PaymentCreateReq req, String clientIp)` (giữ nguyên overload `createPayment(req)` tương thích ngược) và `resolveEffectiveClientIp(clientIp)` trong `PaymentServiceImpl` để truyền IP đã resolve vào `PaymentInitCommand`, fallback an toàn về `127.0.0.1` khi `null`/rỗng/`unknown`.
 3. Giữ nguyên idempotency và `returnUrl` allow-list validation; bổ sung unit, controller, và integration tests (IPv4/IPv6 trực tiếp, proxy tin cậy, header giả mạo, kiểm tra `vnp_IpAddr` trong URL VNPay) -> **34/34 PASS**.
+
+
+---
+
+### Bug #113: Curriculum Cache First Eviction Reused `v1` After Cache Miss (#573)
+
+- **Ngày phát hiện:** 28/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟡 Medium (Cache Correctness: `CurriculumCacheService.getCurrentVersion()` trả mặc định `1L` khi key `learning:curriculum:ver:{courseId}` chưa tồn tại trong Redis mà không khởi tạo key, khiến `evictCourseCurriculum()` gọi `INCR` trên key rỗng lại tạo ra `1` (`v1`) — trùng đúng version đang cache, làm stale data tồn tại cho đến hết TTL hoặc lần eviction thứ 2)
+- **Thành phần ảnh hưởng:**
+  - [`CurriculumCacheService.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/service/CurriculumCacheService.java)
+  - [`CurriculumCacheServiceTest.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_course/service/CurriculumCacheServiceTest.java)
+
+**Cách fix:**
+1. Khởi tạo key version bằng `setIfAbsent(versionKey, "1")` trong `getCurrentVersion()` khi thiếu/rỗng (đồng thời đọc lại nếu có race condition `setIfAbsent == false`) và kiểm tra số dương qua `parsePositiveVersion()`.
+2. Trong `evictCourseCurriculum()`, gọi `setIfAbsent(versionKey, "1")` trước `increment(versionKey)` để lần eviction đầu tiên luôn tăng đơn điệu lên `>= 2` (và sửa thành `"2"` nếu `increment` trả về `< 2`).
+3. Giữ nguyên fallback về DB khi Redis lỗi; bổ sung unit tests cho cache population, eviction đầu tiên, eviction lặp lại, version thiếu/sai định dạng, và Redis connection failure -> **8/8 PASS**.
