@@ -85,22 +85,46 @@ public class CurriculumCacheService {
         if (redisTemplate == null || courseId == null) {
             return;
         }
+        String versionKey = VERSION_KEY_PREFIX + courseId;
         try {
-            redisTemplate.opsForValue().increment(VERSION_KEY_PREFIX + courseId);
+            // Ensure an uninitialized key starts at v1 before incrementing so the first eviction always moves to >= v2
+            redisTemplate.opsForValue().setIfAbsent(versionKey, "1");
+            Long nextVersion = redisTemplate.opsForValue().increment(versionKey);
+            if (nextVersion != null && nextVersion < 2L) {
+                redisTemplate.opsForValue().set(versionKey, "2");
+            }
         } catch (Exception ex) {
             log.warn("Failed to increment curriculum cache version for course {}", courseId, ex);
         }
     }
 
     private long getCurrentVersion(Long courseId) {
-        String raw = redisTemplate.opsForValue().get(VERSION_KEY_PREFIX + courseId);
+        String versionKey = VERSION_KEY_PREFIX + courseId;
+        String raw = redisTemplate.opsForValue().get(versionKey);
         if (raw == null || raw.isBlank()) {
+            Boolean initialized = redisTemplate.opsForValue().setIfAbsent(versionKey, "1");
+            if (Boolean.FALSE.equals(initialized)) {
+                String concurrentRaw = redisTemplate.opsForValue().get(versionKey);
+                Long parsedConcurrent = parsePositiveVersion(concurrentRaw);
+                if (parsedConcurrent != null) {
+                    return parsedConcurrent;
+                }
+            }
             return 1L;
         }
+        Long parsed = parsePositiveVersion(raw);
+        return parsed != null ? parsed : 1L;
+    }
+
+    private Long parsePositiveVersion(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
         try {
-            return Long.parseLong(raw);
+            long value = Long.parseLong(raw.trim());
+            return value >= 1L ? value : null;
         } catch (NumberFormatException ex) {
-            return 1L;
+            return null;
         }
     }
 
