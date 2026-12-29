@@ -302,8 +302,9 @@
 </template>
 
 <script setup>
-import { ref, onMounted, reactive, watch } from 'vue'
+import { ref, onMounted, onBeforeUnmount, reactive, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import axios from 'axios'
 import { LearningService } from '@/services/learning.service'
 import { QuizService } from '@/services/quiz.service'
 import { getApiErrorMessage } from '@/utils/api-error'
@@ -340,20 +341,74 @@ const progressForm = reactive({
   isCompleted: false
 })
 
+let isUnmounted = false
+const trackers = {
+  lesson: { seq: 0, controller: null },
+  resources: { seq: 0, controller: null },
+  curriculum: { seq: 0, controller: null },
+  quizzes: { seq: 0, controller: null }
+}
+
+const isCanceledError = (error) => {
+  return Boolean(
+    axios.isCancel?.(error) ||
+    error?.code === 'ERR_CANCELED' ||
+    error?.name === 'CanceledError' ||
+    error?.name === 'AbortError'
+  )
+}
+
+const startTrackedRequest = (key) => {
+  const tracker = trackers[key]
+  tracker.controller?.abort()
+  const controller = new AbortController()
+  tracker.controller = controller
+  const seq = ++tracker.seq
+  return { tracker, controller, seq }
+}
+
+const abortAllRequests = () => {
+  for (const tracker of Object.values(trackers)) {
+    tracker.seq++
+    tracker.controller?.abort()
+    tracker.controller = null
+  }
+}
+
+const isCurrentLessonRequest = (key, seq, controller, targetLessonId) => {
+  if (isUnmounted || seq !== trackers[key].seq || controller.signal.aborted) {
+    return false
+  }
+  const routeLessonId = parseInt(route.params.id)
+  return !isNaN(routeLessonId) && routeLessonId === Number(targetLessonId)
+}
+
 const fetchLesson = async () => {
   const lessonId = parseInt(route.params.id)
-  
+
+  abortAllRequests()
+  resources.value = []
+  resourceError.value = ''
+  quizzes.value = []
+  quizzesError.value = ''
+  curriculumPage.value = null
+  curriculumError.value = ''
+
   if (isNaN(lessonId)) {
     errorMsg.value = 'Đường dẫn bài học không hợp lệ.'
     isLoading.value = false
     return
   }
 
+  const { tracker, controller, seq } = startTrackedRequest('lesson')
   isLoading.value = true
   errorMsg.value = ''
 
   try {
-    const res = await LearningService.getLessonDetail(lessonId)
+    const res = await LearningService.getLessonDetail(lessonId, { signal: controller.signal })
+    if (!isCurrentLessonRequest('lesson', seq, controller, lessonId)) {
+      return
+    }
     if (res.data && res.data.code === 1000) {
       lesson.value = res.data.result
       progressForm.watchedPercent = lesson.value.watchedPercent || 0
@@ -369,6 +424,9 @@ const fetchLesson = async () => {
       throw new Error(res.data?.message || 'Lỗi lấy dữ liệu')
     }
   } catch (error) {
+    if (!isCurrentLessonRequest('lesson', seq, controller, lessonId) || isCanceledError(error)) {
+      return
+    }
     console.error('Learning error:', error)
     if (error.response && error.response.status === 403) {
       errorMsg.value = 'Bạn chưa ghi danh khóa học này nên không thể xem bài học (không phải bài học thử).'
@@ -376,22 +434,33 @@ const fetchLesson = async () => {
       errorMsg.value = getApiErrorMessage(error)
     }
   } finally {
-    isLoading.value = false
+    if (!isUnmounted && seq === tracker.seq) {
+      isLoading.value = false
+    }
   }
 }
 
 const fetchResources = async (lessonId) => {
+  const { tracker, controller, seq } = startTrackedRequest('resources')
   isLoadingResources.value = true
   resourceError.value = ''
   try {
-    const res = await LearningService.getLessonResources(lessonId)
+    const res = await LearningService.getLessonResources(lessonId, { signal: controller.signal })
+    if (!isCurrentLessonRequest('resources', seq, controller, lessonId)) {
+      return
+    }
     if (res.data && res.data.code === 1000) {
       resources.value = res.data.result || []
     }
   } catch (error) {
+    if (!isCurrentLessonRequest('resources', seq, controller, lessonId) || isCanceledError(error)) {
+      return
+    }
     resourceError.value = 'Không thể tải tài liệu đính kèm.'
   } finally {
-    isLoadingResources.value = false
+    if (!isUnmounted && seq === tracker.seq) {
+      isLoadingResources.value = false
+    }
   }
 }
 
@@ -399,21 +468,30 @@ const CURRICULUM_PAGE_SIZE = 50
 const curriculumPage = ref(null)
 
 const fetchCurriculum = async (lessonId, page = undefined) => {
+  const { tracker, controller, seq } = startTrackedRequest('curriculum')
   isLoadingCurriculum.value = true
   curriculumError.value = ''
   try {
     const params = page !== undefined && page !== null
       ? { page, size: CURRICULUM_PAGE_SIZE }
       : { size: CURRICULUM_PAGE_SIZE }
-    const res = await LearningService.getLessonCurriculum(lessonId, params)
+    const res = await LearningService.getLessonCurriculum(lessonId, params, { signal: controller.signal })
+    if (!isCurrentLessonRequest('curriculum', seq, controller, lessonId)) {
+      return
+    }
     if (res.data && res.data.code === 1000) {
       curriculum.value = res.data.result
       curriculumPage.value = res.data.result?.currentPage ?? 0
     }
   } catch (error) {
+    if (!isCurrentLessonRequest('curriculum', seq, controller, lessonId) || isCanceledError(error)) {
+      return
+    }
     curriculumError.value = 'Không thể tải chương trình học.'
   } finally {
-    isLoadingCurriculum.value = false
+    if (!isUnmounted && seq === tracker.seq) {
+      isLoadingCurriculum.value = false
+    }
   }
 }
 
@@ -430,17 +508,26 @@ const retryCurriculum = () => {
 }
 
 const fetchQuizzes = async (lessonId) => {
+  const { tracker, controller, seq } = startTrackedRequest('quizzes')
   isLoadingQuizzes.value = true
   quizzesError.value = ''
   try {
-    const res = await QuizService.getLessonQuizzes(lessonId)
+    const res = await QuizService.getLessonQuizzes(lessonId, { signal: controller.signal })
+    if (!isCurrentLessonRequest('quizzes', seq, controller, lessonId)) {
+      return
+    }
     if (res.data && res.data.code === 1000) {
       quizzes.value = res.data.result || []
     }
   } catch (error) {
+    if (!isCurrentLessonRequest('quizzes', seq, controller, lessonId) || isCanceledError(error)) {
+      return
+    }
     quizzesError.value = 'Không thể tải danh sách bài tập.'
   } finally {
-    isLoadingQuizzes.value = false
+    if (!isUnmounted && seq === tracker.seq) {
+      isLoadingQuizzes.value = false
+    }
   }
 }
 
@@ -520,7 +607,13 @@ const goToLesson = (lessonId) => {
 }
 
 onMounted(() => {
+  isUnmounted = false
   fetchLesson()
+})
+
+onBeforeUnmount(() => {
+  isUnmounted = true
+  abortAllRequests()
 })
 
 watch(() => route.params.id, () => {

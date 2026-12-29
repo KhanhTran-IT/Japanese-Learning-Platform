@@ -20,7 +20,7 @@ describe('LearningService', () => {
 
     const res = await LearningService.getLessonDetail(10)
 
-    expect(api.get).toHaveBeenCalledWith('/v1/lessons/10')
+    expect(api.get).toHaveBeenCalledWith('/v1/lessons/10', undefined)
     expect(res).toEqual(mockRes)
   })
 
@@ -51,7 +51,7 @@ describe('LearningService', () => {
 
     const res = await LearningService.getLessonResources(10)
 
-    expect(api.get).toHaveBeenCalledWith('/v1/lessons/10/resources')
+    expect(api.get).toHaveBeenCalledWith('/v1/lessons/10/resources', undefined)
     expect(res).toEqual(mockRes)
   })
 
