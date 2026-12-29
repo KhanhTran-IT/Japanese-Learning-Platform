@@ -1,13 +1,17 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { reactive, nextTick } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import LessonLearningPage from './LessonLearningPage.vue'
 import { LearningService } from '@/services/learning.service'
+import { QuizService } from '@/services/quiz.service'
+
+const mockRoute = reactive({
+  params: { id: '1' }
+})
 
 // Mock vue-router
 vi.mock('vue-router', () => ({
-  useRoute: () => ({
-    params: { id: '1' }
-  }),
+  useRoute: () => mockRoute,
   useRouter: () => ({
     push: vi.fn()
   })
@@ -24,14 +28,44 @@ vi.mock('@/services/learning.service', () => ({
   }
 }))
 
+vi.mock('@/services/quiz.service', () => ({
+  QuizService: {
+    getLessonQuizzes: vi.fn()
+  }
+}))
+
+const createDeferred = () => {
+  let resolve
+  let reject
+  const promise = new Promise((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
 // Mock Sidebar component because it's rendering too many things that we don't need to test here
 const LearningCurriculumSidebarStub = {
   template: '<div class="sidebar-stub"></div>'
 }
 
 describe('LessonLearningPage.vue', () => {
+  const mountedWrappers = []
+  const mountPage = (options = {}) => {
+    const wrapper = mount(LessonLearningPage, options)
+    mountedWrappers.push(wrapper)
+    return wrapper
+  }
+
+  afterEach(() => {
+    while (mountedWrappers.length > 0) {
+      mountedWrappers.pop().unmount()
+    }
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
+    mockRoute.params.id = '1'
     
     LearningService.getLessonDetail.mockResolvedValue({
       data: {
@@ -73,10 +107,17 @@ describe('LessonLearningPage.vue', () => {
         }
       }
     })
+
+    QuizService.getLessonQuizzes.mockResolvedValue({
+      data: {
+        code: 1000,
+        result: []
+      }
+    })
   })
 
   it('renders lesson detail correctly', async () => {
-    const wrapper = mount(LessonLearningPage, {
+    const wrapper = mountPage({
       global: {
         stubs: {
           'router-link': true,
@@ -99,7 +140,7 @@ describe('LessonLearningPage.vue', () => {
   })
 
   it('updates state when lesson is marked as completed', async () => {
-    const wrapper = mount(LessonLearningPage, {
+    const wrapper = mountPage({
       global: {
         stubs: {
           'router-link': true,
@@ -137,7 +178,7 @@ describe('LessonLearningPage.vue', () => {
       }
     })
 
-    const wrapper = mount(LessonLearningPage, {
+    const wrapper = mountPage({
       global: {
         stubs: {
           'router-link': true,
@@ -190,7 +231,7 @@ describe('LessonLearningPage.vue', () => {
         }
       })
 
-    const wrapper = mount(LessonLearningPage, {
+    const wrapper = mountPage({
       global: {
         stubs: {
           'router-link': true,
@@ -211,18 +252,166 @@ describe('LessonLearningPage.vue', () => {
     })
 
     await flushPromises()
-    expect(LearningService.getLessonCurriculum).toHaveBeenCalledWith(1, { size: 50 })
+    expect(LearningService.getLessonCurriculum).toHaveBeenCalledWith(
+      1,
+      { size: 50 },
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
     expect(wrapper.find('[data-testid="stub-page"]').text()).toBe('0')
 
     // Trigger page change -> fails first
     await wrapper.find('[data-testid="stub-next"]').trigger('click')
     await flushPromises()
-    expect(LearningService.getLessonCurriculum).toHaveBeenLastCalledWith(1, { page: 1, size: 50 })
+    expect(LearningService.getLessonCurriculum).toHaveBeenLastCalledWith(
+      1,
+      { page: 1, size: 50 },
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
     expect(wrapper.find('[data-testid="stub-error"]').text()).toContain('Không thể tải chương trình học')
 
     // Retry -> succeeds
     await wrapper.find('[data-testid="stub-retry"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="stub-page"]').text()).toBe('1')
+  })
+
+  it('ignores out-of-order stale lesson detail, resources, curriculum, and quiz responses during rapid navigation', async () => {
+    const lesson1Detail = createDeferred()
+    const lesson2Detail = createDeferred()
+    const lesson1Resources = createDeferred()
+    const lesson2Resources = createDeferred()
+    const lesson1Curriculum = createDeferred()
+    const lesson2Curriculum = createDeferred()
+    const lesson1Quizzes = createDeferred()
+    const lesson2Quizzes = createDeferred()
+
+    const capturedSignals = []
+
+    LearningService.getLessonDetail.mockImplementation((id, cfg) => {
+      capturedSignals.push({ type: 'detail', id, signal: cfg?.signal })
+      return Number(id) === 1 ? lesson1Detail.promise : lesson2Detail.promise
+    })
+    LearningService.getLessonResources.mockImplementation((id, cfg) => {
+      capturedSignals.push({ type: 'resources', id, signal: cfg?.signal })
+      return Number(id) === 1 ? lesson1Resources.promise : lesson2Resources.promise
+    })
+    LearningService.getLessonCurriculum.mockImplementation((id, _params, cfg) => {
+      capturedSignals.push({ type: 'curriculum', id, signal: cfg?.signal })
+      return Number(id) === 1 ? lesson1Curriculum.promise : lesson2Curriculum.promise
+    })
+    QuizService.getLessonQuizzes.mockImplementation((id, cfg) => {
+      capturedSignals.push({ type: 'quizzes', id, signal: cfg?.signal })
+      return Number(id) === 1 ? lesson1Quizzes.promise : lesson2Quizzes.promise
+    })
+
+    const wrapper = mountPage({
+      global: {
+        stubs: {
+          'router-link': true,
+          'LearningCurriculumSidebar': {
+            props: ['curriculum', 'currentLessonId', 'isLoading', 'errorMsg'],
+            template: '<div class="sidebar-stub" data-testid="sidebar-course">{{ curriculum?.courseTitle }}</div>'
+          }
+        }
+      }
+    })
+
+    // Lesson 1 detail resolves first so secondary requests for lesson 1 start
+    lesson1Detail.resolve({
+      data: {
+        code: 1000,
+        result: { id: 1, title: 'Lesson 1 Title', content: 'Lesson 1 Content', durationMinutes: 5, watchedPercent: 10, isCompleted: false }
+      }
+    })
+    await flushPromises()
+
+    // Rapidly navigate to Lesson 2 before Lesson 1 secondary requests finish
+    mockRoute.params.id = '2'
+    await nextTick()
+
+    // Lesson 1 in-flight signals must be aborted
+    expect(capturedSignals.filter(s => Number(s.id) === 1).every(s => s.signal?.aborted)).toBe(true)
+
+    // Lesson 2 resolves first (faster network response)
+    lesson2Detail.resolve({
+      data: {
+        code: 1000,
+        result: { id: 2, title: 'Lesson 2 Title', content: 'Lesson 2 Content', durationMinutes: 12, watchedPercent: 50, isCompleted: false }
+      }
+    })
+    await flushPromises()
+
+    lesson2Resources.resolve({ data: { code: 1000, result: [{ id: 200, title: 'Doc 2', fileUrl: 'https://example.com/2.pdf', resourceType: 'PDF' }] } })
+    lesson2Curriculum.resolve({ data: { code: 1000, result: { courseId: 1, courseTitle: 'Course 2', sections: [], currentPage: 0, totalPages: 1 } } })
+    lesson2Quizzes.resolve({ data: { code: 1000, result: [{ id: 22, title: 'Quiz 2', totalQuestions: 5, passScorePercentage: 80 }] } })
+    await flushPromises()
+
+    // Now stale Lesson 1 responses resolve/reject out of order — MUST be ignored
+    lesson1Resources.resolve({ data: { code: 1000, result: [{ id: 100, title: 'Stale Doc 1', fileUrl: 'https://example.com/1.pdf', resourceType: 'PDF' }] } })
+    lesson1Curriculum.resolve({ data: { code: 1000, result: { courseId: 1, courseTitle: 'Stale Course 1', sections: [] } } })
+    lesson1Quizzes.reject(new Error('Stale quiz error'))
+    await flushPromises()
+
+    expect(wrapper.find('h1').text()).toContain('Lesson 2 Title')
+    expect(wrapper.text()).toContain('Lesson 2 Content')
+    expect(wrapper.text()).toContain('Doc 2')
+    expect(wrapper.text()).not.toContain('Stale Doc 1')
+    expect(wrapper.find('[data-testid="sidebar-course"]').text()).toBe('Course 2')
+    expect(wrapper.text()).toContain('Quiz 2')
+    expect(wrapper.text()).not.toContain('Không thể tải danh sách bài tập.')
+    wrapper.unmount()
+  })
+
+  it('ignores stale lesson detail error when rapid navigation succeeds and aborts requests on unmount', async () => {
+    const lesson1Detail = createDeferred()
+    const lesson2Detail = createDeferred()
+    const lesson2Resources = createDeferred()
+    const activeSignals = []
+
+    LearningService.getLessonDetail.mockImplementation((id, cfg) => {
+      activeSignals.push({ type: 'detail', id, signal: cfg?.signal })
+      return Number(id) === 1 ? lesson1Detail.promise : lesson2Detail.promise
+    })
+    LearningService.getLessonResources.mockImplementation((id, cfg) => {
+      activeSignals.push({ type: 'resources', id, signal: cfg?.signal })
+      return lesson2Resources.promise
+    })
+
+    const wrapper = mountPage({
+      global: {
+        stubs: {
+          'router-link': true,
+          'LearningCurriculumSidebar': LearningCurriculumSidebarStub
+        }
+      }
+    })
+
+    // Navigate rapidly to lesson 2 while lesson 1 detail is still pending
+    mockRoute.params.id = '2'
+    await nextTick()
+
+    // Lesson 2 succeeds
+    lesson2Detail.resolve({
+      data: {
+        code: 1000,
+        result: { id: 2, title: 'Fresh Lesson 2', content: 'Fresh Content 2', durationMinutes: 8, watchedPercent: 0, isCompleted: false }
+      }
+    })
+    await flushPromises()
+
+    // Stale lesson 1 request rejects with 403 AFTER lesson 2 succeeded — must be ignored
+    lesson1Detail.reject({
+      response: { status: 403, data: { message: 'Stale 403 error' } }
+    })
+    await flushPromises()
+
+    expect(wrapper.find('h1').text()).toContain('Fresh Lesson 2')
+    expect(wrapper.text()).not.toContain('Stale 403 error')
+    expect(wrapper.text()).not.toContain('Không thể truy cập')
+
+    // Unmount aborts all remaining tracked signals (including in-flight lesson 2 resources)
+    wrapper.unmount()
+    expect(activeSignals.length).toBeGreaterThanOrEqual(3)
+    expect(activeSignals.every(entry => entry.signal?.aborted)).toBe(true)
   })
 })

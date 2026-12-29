@@ -8,9 +8,11 @@ export const LearningService = {
   /**
    * Lấy chi tiết bài học để học
    * GET /api/v1/lessons/{id}
+   * @param {number|string} id
+   * @param {Object} [config] - Optional Axios request config (e.g. { signal })
    */
-  getLessonDetail(id) {
-    return api.get(`/v1/lessons/${id}`)
+  getLessonDetail(id, config) {
+    return api.get(`/v1/lessons/${id}`, config)
   },
 
   /**
@@ -36,9 +38,10 @@ export const LearningService = {
    * Lấy danh sách tài liệu đính kèm bài học
    * GET /api/v1/lessons/{lessonId}/resources
    * @param {number|string} lessonId
+   * @param {Object} [config] - Optional Axios request config (e.g. { signal })
    */
-  getLessonResources(lessonId) {
-    return api.get(`/v1/lessons/${lessonId}/resources`)
+  getLessonResources(lessonId, config) {
+    return api.get(`/v1/lessons/${lessonId}/resources`, config)
   },
 
   /**
@@ -46,9 +49,17 @@ export const LearningService = {
    * GET /api/v1/lessons/{lessonId}/curriculum
    * @param {number|string} lessonId
    * @param {Object} [params] - { page, size }
+   * @param {Object} [config] - Optional Axios request config (e.g. { signal })
    */
-  getLessonCurriculum(lessonId, params) {
-    return api.get(`/v1/lessons/${lessonId}/curriculum`, params !== undefined ? { params } : undefined)
+  getLessonCurriculum(lessonId, params, config) {
+    const requestConfig = { ...(config || {}) }
+    if (params !== undefined) {
+      requestConfig.params = params
+    }
+    return api.get(
+      `/v1/lessons/${lessonId}/curriculum`,
+      Object.keys(requestConfig).length > 0 ? requestConfig : undefined
+    )
   }
 }
 

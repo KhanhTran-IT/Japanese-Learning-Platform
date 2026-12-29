@@ -47,9 +47,12 @@ export const QuizService = {
    * Lấy danh sách quiz của một bài học
    * GET /api/v1/lessons/{lessonId}/quizzes
    * @param {number|string} lessonId
+   * @param {Object} [config] - Optional Axios request config (e.g. { signal })
    */
-  getLessonQuizzes(lessonId) {
-    return api.get(`/v1/lessons/${lessonId}/quizzes`)
+  getLessonQuizzes(lessonId, config) {
+    return config !== undefined
+      ? api.get(`/v1/lessons/${lessonId}/quizzes`, config)
+      : api.get(`/v1/lessons/${lessonId}/quizzes`)
   },
 
   /**
