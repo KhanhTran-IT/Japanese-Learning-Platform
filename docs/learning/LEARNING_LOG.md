@@ -9446,3 +9446,36 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Xử lý an toàn version thiếu, rỗng, không phải số, hoặc `<= 0`
 - [x] Giữ nguyên fallback về DB khi Redis lỗi
 - [x] Unit tests (`8/8`) pass 100%
+
+
+---
+
+### 29/12/2026 - Chống Race Condition & Stale Responses trong `LessonLearningPage` (#576)
+
+### 1. Mục tiêu
+
+- Bảo vệ `LessonLearningPage.vue` khỏi các response bất đồng bộ đến sai thứ tự khi học viên chuyển bài học nhanh (`route.params.id` thay đổi liên tiếp).
+- Hủy request đang chạy khi chuyển bài hoặc unmount component, chỉ cho phép bài học mới nhất cập nhật state, bỏ qua mọi thành công/lỗi lỗi thời.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`learning.service.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/learning.service.js) & [`quiz.service.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/quiz.service.js): truyền `{ signal }` xuống Axios `api.get(...)` để hỗ trợ hủy HTTP request thực tế.
+- [`LessonLearningPage.vue`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/student/LessonLearningPage.vue): kết hợp phòng thủ 2 lớp (`AbortController` + `seq` monotonic generation + kiểm tra `route.params.id` + `isUnmounted`) cho 4 luồng `lesson`, `resources`, `curriculum`, `quizzes`.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- `npx vitest run` (`learning.service.spec.js`, `quiz.service.spec.js`, `LearningCurriculumSidebar.spec.js`, `LessonLearningPage.spec.js`) -> **4 files, 24/24 passed**.
+- `npm run build` (`vite build`) thành công.
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] `AbortController` hủy request khi đổi bài học và trong `onBeforeUnmount`
+- [x] Bỏ qua thành công muộn, lỗi muộn (như `403` cũ), và `CanceledError`
+- [x] `finally` chỉ tắt `isLoading` khi `seq === tracker.seq` và chưa unmount
+- [x] Vitest deferred-promise tests + `vite build` pass 100%

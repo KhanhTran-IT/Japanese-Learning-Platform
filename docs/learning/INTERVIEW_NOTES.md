@@ -7617,3 +7617,15 @@ Trả lời:
 - Vì trong Redis, `INCR` trên một key chưa tồn tại sẽ coi giá trị ban đầu là `0` và trả về `1`.
 - Nếu code đọc mặc định trả về `v1` khi key chưa tồn tại và lưu dữ liệu dưới key `:v1`, thì lần gọi `evict` đầu tiên chỉ dùng `INCR` sẽ đưa version key từ `null` thành `1` — trùng đúng với `:v1` đang chứa dữ liệu cũ!
 - Gọi `setIfAbsent(key, "1")` trước `increment(key)` (và ở bước khởi tạo đọc) đảm bảo key luôn bắt đầu từ `1` và lần eviction đầu tiên luôn nhảy sang `>= 2`.
+
+
+---
+
+## Hardening `LessonLearningPage` Against Out-of-Order Async Responses (#576)
+
+#### Câu 1: Vì sao nên kết hợp cả `AbortController` lẫn `request-generation counter (seq)` thay vì chỉ dùng một trong hai khi xử lý điều hướng nhanh trong Vue?
+
+Trả lời:
+- `AbortController` hủy kết nối HTTP ở tầng trình duyệt/Axios khi đổi route hoặc unmount, tránh lãng phí băng thông và server load.
+- Tuy nhiên, nếu một response đã hoàn tất trước khi `.abort()` kịp chặn hoặc gặp transport/mock bỏ qua `signal`, `seq` tăng đơn điệu cùng kiểm tra `route.params.id` và `isUnmounted` sẽ đảm bảo promise cũ không bao giờ ghi đè state hay tắt `isLoading` của request mới.
+- Ngoài ra, trong test Vitest với `reactive(mockRoute)`, cần unmount các wrapper sau mỗi test để watcher cũ không bị rò rỉ sang test sau.

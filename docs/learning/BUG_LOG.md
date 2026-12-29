@@ -4092,3 +4092,21 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 1. Khởi tạo key version bằng `setIfAbsent(versionKey, "1")` trong `getCurrentVersion()` khi thiếu/rỗng (đồng thời đọc lại nếu có race condition `setIfAbsent == false`) và kiểm tra số dương qua `parsePositiveVersion()`.
 2. Trong `evictCourseCurriculum()`, gọi `setIfAbsent(versionKey, "1")` trước `increment(versionKey)` để lần eviction đầu tiên luôn tăng đơn điệu lên `>= 2` (và sửa thành `"2"` nếu `increment` trả về `< 2`).
 3. Giữ nguyên fallback về DB khi Redis lỗi; bổ sung unit tests cho cache population, eviction đầu tiên, eviction lặp lại, version thiếu/sai định dạng, và Redis connection failure -> **8/8 PASS**.
+
+
+---
+
+### Bug #114: Out-of-Order Stale Async Responses in `LessonLearningPage` (#576)
+
+- **Ngày phát hiện:** 29/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟡 Medium (Async Race Condition: Khi học viên chuyển bài học liên tiếp trong `LessonLearningPage.vue`, các request `getLessonDetail`, `getLessonResources`, `getLessonCurriculum`, và `getLessonQuizzes` của bài cũ không bị hủy và không có guard thế hệ request (`seq`), khiến response thành công hoặc lỗi đến muộn của bài cũ ghi đè lên nội dung/trạng thái loading của bài mới hoặc cập nhật state sau khi component đã unmount)
+- **Thành phần ảnh hưởng:**
+  - [`LessonLearningPage.vue`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/student/LessonLearningPage.vue), [`learning.service.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/learning.service.js), [`quiz.service.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/quiz.service.js)
+  - [`LessonLearningPage.spec.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/student/LessonLearningPage.spec.js), [`learning.service.spec.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/learning.service.spec.js)
+
+**Cách fix:**
+1. Thêm tham số config tùy chọn (`{ signal }`) vào `LearningService` (`getLessonDetail`, `getLessonResources`, `getLessonCurriculum`) và `QuizService.getLessonQuizzes` mà vẫn giữ tương thích ngược.
+2. Trong `LessonLearningPage.vue`, bổ sung 4 tracker độc lập (`lesson`, `resources`, `curriculum`, `quizzes`) kết hợp `AbortController` và biến đếm đơn điệu `seq`, kiểm tra `isCurrentLessonRequest` (`!isUnmounted`, `seq === tracker.seq`, `!signal.aborted`, khớp `route.params.id`) trước khi ghi state và tắt loading.
+3. Hủy toàn bộ request đang chạy qua `abortAllRequests()` khi đổi `route.params.id` và trong `onBeforeUnmount`, đồng thời bỏ qua `isCanceledError`.
+4. Bổ sung Vitest deferred-promise tests cho điều hướng nhanh, response/lỗi đến muộn, và abort khi unmount -> **24/24 PASS** + `vite build` thành công.
