@@ -12627,3 +12627,14 @@ Khi bảng xếp hạng hỗ trợ phân trang (`ORDER BY totalXp DESC, id ASC`)
 2. **Cách khắc phục nguyên tử (`setIfAbsent("1")` + `increment`)**:
    - Khi đọc chưa thấy key: dùng `setIfAbsent(key, "1")` (tương đương `SETNX`) để neo key ở `"1"` (nếu thread khác vừa ghi/tăng trước thì đọc lại giá trị mới).
    - Khi xóa cache (`evict`): luôn chạy `setIfAbsent(key, "1")` rồi mới `increment(key)`. Nhờ vậy nếu key chưa tồn tại sẽ thành `"1" -> "2"`, còn nếu đã là `"1"` thì `setIfAbsent` bỏ qua và `increment` tăng lên `"2"`, đảm bảo version luôn tăng đơn điệu và không bao giờ tái sử dụng `v1`.
+
+
+---
+
+## 284. Dual-Guard Async Cancellation (`AbortController` + Request Generation `seq`) in Vue 🟢
+
+### Khái niệm là gì?
+
+Khi component tải nhiều API bất đồng bộ theo `route.params.id`, chỉ dùng `AbortController` thôi đôi khi chưa đủ (ví dụ một promise mock/adapter không lắng nghe `signal`, hoặc response đã kịp về microtask queue ngay thời điểm gọi `.abort()`):
+1. **Lớp 1 — `AbortController` (`{ signal }`)**: Hủy trực tiếp request HTTP ở tầng mạng/Axios và tiết kiệm băng thông khi chuyển route hoặc `onBeforeUnmount`.
+2. **Lớp 2 — Monotonic Generation Counter (`seq`) + Route Match + `isUnmounted`**: Mỗi lần gọi mới tăng `tracker.seq` (và `abortAllRequests()` cũng tăng `seq`). Trước khi ghi state trong `try`/`catch` hoặc tắt spinner trong `finally`, kiểm tra `!isUnmounted && seq === tracker.seq && !controller.signal.aborted && currentRouteId === targetLessonId`. Nhờ đó mọi response hoặc lỗi lỗi thời đều bị chặn tuyệt đối.
