@@ -3,9 +3,9 @@ package com.japaneselearning.module_learning.controller;
 import com.japaneselearning.common.response.ApiResponse;
 import com.japaneselearning.module_learning.dto.LessonLearningRes;
 import com.japaneselearning.module_learning.dto.ProgressUpdateReq;
-import com.japaneselearning.module_course.dto.ResourceRes;
 import com.japaneselearning.module_learning.dto.LearningCurriculumRes;
 import com.japaneselearning.module_learning.service.LearningService;
+import com.japaneselearning.module_learning.service.LearningServiceImpl;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -52,8 +52,17 @@ public class LearningController {
 
     @GetMapping("/{id}/resources")
     @PreAuthorize("hasRole('STUDENT')")
-    @Operation(summary = "Get lesson resources", description = "Get resources for a specific lesson. Checks enrollment if lesson is not preview.")
-    public ApiResponse<List<ResourceRes>> getLessonResources(@PathVariable Long id) {
+    @Operation(summary = "Get lesson resources", description = "Get bounded resources for a specific lesson. Returns a bounded list by default, or a PageResponse when page/size are provided.")
+    public ApiResponse<?> getLessonResources(
+            @PathVariable Long id,
+            @RequestParam(required = false) @Min(0) Integer page,
+            @RequestParam(required = false) @Min(1) @Max(100) Integer size) {
+        if (page != null || size != null) {
+            int safePage = page != null ? page : 0;
+            int safeSize = size != null ? size : LearningServiceImpl.DEFAULT_RESOURCE_PAGE_SIZE;
+            return ApiResponse.success("Lấy tài liệu bài học thành công",
+                    learningService.getLessonResources(id, safePage, safeSize));
+        }
         return ApiResponse.success("Lấy tài liệu bài học thành công", learningService.getLessonResources(id));
     }
 

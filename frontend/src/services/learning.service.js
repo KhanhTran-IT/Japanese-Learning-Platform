@@ -35,13 +35,41 @@ export const LearningService = {
   },
 
   /**
-   * Lấy danh sách tài liệu đính kèm bài học
+   * Lấy danh sách tài liệu đính kèm bài học (hỗ trợ phân trang & tương thích ngược)
    * GET /api/v1/lessons/{lessonId}/resources
    * @param {number|string} lessonId
-   * @param {Object} [config] - Optional Axios request config (e.g. { signal })
+   * @param {Object} [paramsOrConfig] - { page, size } hoặc Axios request config (e.g. { signal })
+   * @param {Object} [config] - Optional Axios request config khi truyền params ở tham số thứ 2
    */
-  getLessonResources(lessonId, config) {
-    return api.get(`/v1/lessons/${lessonId}/resources`, config)
+  async getLessonResources(lessonId, paramsOrConfig, config) {
+    const isPaginationParams = Boolean(
+      paramsOrConfig &&
+      typeof paramsOrConfig === 'object' &&
+      (paramsOrConfig.page !== undefined || paramsOrConfig.size !== undefined)
+    )
+
+    let requestConfig
+    if (isPaginationParams) {
+      requestConfig = { ...(config || {}), params: paramsOrConfig }
+    } else {
+      requestConfig = paramsOrConfig
+    }
+
+    const response = requestConfig !== undefined
+      ? await api.get(`/v1/lessons/${lessonId}/resources`, requestConfig)
+      : await api.get(`/v1/lessons/${lessonId}/resources`)
+
+    if (response?.data?.result && !Array.isArray(response.data.result) && Array.isArray(response.data.result.data)) {
+      const pageData = response.data.result
+      const items = [...pageData.data]
+      items.currentPage = pageData.currentPage
+      items.pageSize = pageData.pageSize
+      items.totalPages = pageData.totalPages
+      items.totalElements = pageData.totalElements
+      items.data = pageData.data
+      response.data.result = items
+    }
+    return response
   },
 
   /**

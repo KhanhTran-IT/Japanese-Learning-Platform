@@ -51,8 +51,32 @@ describe('LearningService', () => {
 
     const res = await LearningService.getLessonResources(10)
 
-    expect(api.get).toHaveBeenCalledWith('/v1/lessons/10/resources', undefined)
+    expect(api.get).toHaveBeenCalledWith('/v1/lessons/10/resources')
     expect(res).toEqual(mockRes)
+  })
+
+  it('getLessonResources supports pagination params with signal and adapts PageResponse onto array', async () => {
+    const controller = new AbortController()
+    const pageResponse = {
+      currentPage: 1,
+      pageSize: 20,
+      totalPages: 3,
+      totalElements: 45,
+      data: [{ id: 101, title: 'Kanji Sheet' }]
+    }
+    api.get.mockResolvedValue({ data: { code: 1000, result: pageResponse } })
+
+    const res = await LearningService.getLessonResources(10, { page: 1, size: 20 }, { signal: controller.signal })
+
+    expect(api.get).toHaveBeenCalledWith('/v1/lessons/10/resources', {
+      signal: controller.signal,
+      params: { page: 1, size: 20 }
+    })
+    expect(Array.isArray(res.data.result)).toBe(true)
+    expect(res.data.result).toHaveLength(1)
+    expect(res.data.result.currentPage).toBe(1)
+    expect(res.data.result.totalPages).toBe(3)
+    expect(res.data.result.totalElements).toBe(45)
   })
 
   it('getLessonCurriculum calls GET /v1/lessons/:id/curriculum and returns Axios response', async () => {

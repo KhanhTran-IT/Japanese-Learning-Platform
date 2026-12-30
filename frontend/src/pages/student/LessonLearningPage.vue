@@ -264,6 +264,33 @@
                       {{ formatFileSize(res.fileSize) }}
                     </span>
                   </a>
+
+                  <!-- Resources Pagination -->
+                  <div
+                    v-if="resourceTotalPages > 1"
+                    data-testid="lesson-resources-pagination"
+                    class="flex items-center justify-between pt-3 border-t border-white/10 text-xs text-white/60"
+                  >
+                    <button
+                      type="button"
+                      data-testid="lesson-resources-prev-btn"
+                      :disabled="resourceCurrentPage <= 0 || isLoadingResources"
+                      @click="handleResourcesPageChange(resourceCurrentPage - 1)"
+                      class="px-3 py-1.5 rounded-lg border border-white/10 hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    >
+                      &larr; Trước
+                    </button>
+                    <span>Trang {{ resourceCurrentPage + 1 }} / {{ resourceTotalPages }}</span>
+                    <button
+                      type="button"
+                      data-testid="lesson-resources-next-btn"
+                      :disabled="resourceCurrentPage >= resourceTotalPages - 1 || isLoadingResources"
+                      @click="handleResourcesPageChange(resourceCurrentPage + 1)"
+                      class="px-3 py-1.5 rounded-lg border border-white/10 hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    >
+                      Sau &rarr;
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -389,6 +416,9 @@ const fetchLesson = async () => {
   abortAllRequests()
   resources.value = []
   resourceError.value = ''
+  resourceCurrentPage.value = 0
+  resourceTotalPages.value = 1
+  resourceTotalElements.value = 0
   quizzes.value = []
   quizzesError.value = ''
   curriculumPage.value = null
@@ -440,17 +470,30 @@ const fetchLesson = async () => {
   }
 }
 
-const fetchResources = async (lessonId) => {
+const RESOURCE_PAGE_SIZE = 20
+const resourceCurrentPage = ref(0)
+const resourceTotalPages = ref(1)
+const resourceTotalElements = ref(0)
+
+const fetchResources = async (lessonId, page = 0) => {
   const { tracker, controller, seq } = startTrackedRequest('resources')
   isLoadingResources.value = true
   resourceError.value = ''
   try {
-    const res = await LearningService.getLessonResources(lessonId, { signal: controller.signal })
+    const res = await LearningService.getLessonResources(
+      lessonId,
+      { page, size: RESOURCE_PAGE_SIZE },
+      { signal: controller.signal }
+    )
     if (!isCurrentLessonRequest('resources', seq, controller, lessonId)) {
       return
     }
     if (res.data && res.data.code === 1000) {
-      resources.value = res.data.result || []
+      const result = res.data.result || []
+      resources.value = result
+      resourceCurrentPage.value = typeof result.currentPage === 'number' ? result.currentPage : page
+      resourceTotalPages.value = typeof result.totalPages === 'number' ? Math.max(1, result.totalPages) : 1
+      resourceTotalElements.value = typeof result.totalElements === 'number' ? result.totalElements : result.length
     }
   } catch (error) {
     if (!isCurrentLessonRequest('resources', seq, controller, lessonId) || isCanceledError(error)) {
@@ -462,6 +505,12 @@ const fetchResources = async (lessonId) => {
       isLoadingResources.value = false
     }
   }
+}
+
+const handleResourcesPageChange = (newPage) => {
+  const targetLessonId = lesson.value?.id || route.params.id
+  if (!targetLessonId || newPage < 0 || newPage >= resourceTotalPages.value) return
+  fetchResources(targetLessonId, newPage)
 }
 
 const CURRICULUM_PAGE_SIZE = 50

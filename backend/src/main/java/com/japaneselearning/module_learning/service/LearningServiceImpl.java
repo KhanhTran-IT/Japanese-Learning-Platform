@@ -2,6 +2,7 @@ package com.japaneselearning.module_learning.service;
 
 import com.japaneselearning.common.exception.AppException;
 import com.japaneselearning.common.exception.ErrorCode;
+import com.japaneselearning.common.response.PageResponse;
 import com.japaneselearning.module_course.entity.Course;
 import com.japaneselearning.module_course.entity.Lesson;
 import com.japaneselearning.module_course.enums.CourseStatus;
@@ -174,16 +175,38 @@ public class LearningServiceImpl implements LearningService {
         recalculateEnrollmentProgress(context.user(), context.lesson());
     }
 
+    public static final int DEFAULT_RESOURCE_PAGE_SIZE = 50;
+    public static final int MAX_RESOURCE_PAGE_SIZE = 100;
+
     @Override
     @Transactional(readOnly = true)
     public List<ResourceRes> getLessonResources(Long lessonId) {
+        return getLessonResources(lessonId, 0, DEFAULT_RESOURCE_PAGE_SIZE).getData();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<ResourceRes> getLessonResources(Long lessonId, int page, int size) {
         // Validate access before fetching resources
         validateAndGetLessonAccess(lessonId);
 
-        return resourceRepository.findByLessonIdOrderBySortOrderAsc(lessonId)
-                .stream()
-                .map(this::mapToResourceRes)
-                .collect(Collectors.toList());
+        int boundedPage = Math.max(page, 0);
+        int boundedSize = Math.min(Math.max(size, 1), MAX_RESOURCE_PAGE_SIZE);
+
+        Page<LessonResource> resourcePage = resourceRepository.findPageByLessonId(
+                lessonId,
+                PageRequest.of(boundedPage, boundedSize)
+        );
+
+        return PageResponse.<ResourceRes>builder()
+                .currentPage(resourcePage.getNumber())
+                .pageSize(resourcePage.getSize())
+                .totalPages(resourcePage.getTotalPages())
+                .totalElements(resourcePage.getTotalElements())
+                .data(resourcePage.getContent().stream()
+                        .map(this::mapToResourceRes)
+                        .toList())
+                .build();
     }
 
     @Override
