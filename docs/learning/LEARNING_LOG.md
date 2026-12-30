@@ -9479,3 +9479,40 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Bỏ qua thành công muộn, lỗi muộn (như `403` cũ), và `CanceledError`
 - [x] `finally` chỉ tắt `isLoading` khi `seq === tracker.seq` và chưa unmount
 - [x] Vitest deferred-promise tests + `vite build` pass 100%
+
+
+---
+
+### 30/12/2026 - Giới hạn & Phân trang Truy vấn Tài nguyên Bài học (#579)
+
+### 1. Mục tiêu
+
+- Thay thế truy vấn `List<LessonResource>` không giới hạn ở `GET /api/v1/lessons/{id}/resources` bằng chiến lược phân trang có giới hạn trên (`PageResponse<ResourceRes>`) kèm sắp xếp xác định `sortOrder ASC, id ASC`.
+- Giữ nguyên tương thích ngược cho caller nội bộ và client cũ không truyền `page`/`size` (vẫn trả `List<ResourceRes>`, nhưng được chặn tối đa `DEFAULT_RESOURCE_PAGE_SIZE = 50`).
+- Cập nhật đồng bộ tầng repository, service, controller, frontend service (`learning.service.js`), UI (`LessonLearningPage.vue`), và bổ sung test backend/frontend.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`LessonResourceRepository`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/LessonResourceRepository.java): thêm sắp xếp xác định `ORDER BY r.sortOrder ASC, r.id ASC` cho `findByLessonIdOrderBySortOrderAsc` và thêm `findPageByLessonId(Long lessonId, Pageable pageable)` với `countQuery` tường minh.
+- [`LearningServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_learning/service/LearningServiceImpl.java): overload `getLessonResources(Long lessonId, int page, int size)` chuẩn hóa `page >= 0` và `1 <= size <= 100` (`MAX_RESOURCE_PAGE_SIZE = 100`); bản không tham số ủy quyền về trang `0` với `DEFAULT_RESOURCE_PAGE_SIZE = 50`.
+- [`LearningController`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_learning/controller/LearningController.java): nhận `@RequestParam(required = false) @Min(0) Integer page` và `@RequestParam(required = false) @Min(1) @Max(100) Integer size`. Trả `PageResponse<ResourceRes>` khi có `page` hoặc `size`, và trả `List<ResourceRes>` (tối đa 50) khi bỏ qua cả hai; tham số sai ràng buộc trả HTTP 400 (`code = 1005` `INVALID_REQUEST`).
+- [`learning.service.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/learning.service.js) & [`LessonLearningPage.vue`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/student/LessonLearningPage.vue): hỗ trợ truyền `{ page, size }` kèm `{ signal }` (`AbortController`), tự động chuyển đổi `PageResponse` về mảng tương thích ngược có metadata phân trang và bổ sung nút điều hướng Prev/Next (`size = 20`).
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- Backend (`mvn test -Dtest="ContentPublicationBoundaryIT\$ResourceBoundaryTests,LearningServiceImplTest,LessonProgressIT"`): **15/15 passed** (0 failures, 0 errors, 0 skipped).
+- Frontend (`npx vitest run src/services/learning.service.spec.js src/pages/student/LessonLearningPage.spec.js src/components/lesson/LearningCurriculumSidebar.spec.js`): **3 files, 19/19 passed**; `npm run build` thành công.
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Sắp xếp xác định `sortOrder ASC, id ASC` tránh trôi trang khi trùng `sortOrder`
+- [x] Giới hạn kích thước trang (`default = 50`, `max = 100`) và từ chối tham số không hợp lệ (`400`, `code = 1005`)
+- [x] Giữ tương thích ngược cho `getLessonResources(lessonId)` và caller không truyền query params
+- [x] Frontend phân trang `size = 20` kèm `AbortSignal` và điều khiển Prev/Next
+- [x] Backend (`15/15`) & Frontend (`19/19` + build) pass 100%

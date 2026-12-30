@@ -12638,3 +12638,17 @@ Khi bảng xếp hạng hỗ trợ phân trang (`ORDER BY totalXp DESC, id ASC`)
 Khi component tải nhiều API bất đồng bộ theo `route.params.id`, chỉ dùng `AbortController` thôi đôi khi chưa đủ (ví dụ một promise mock/adapter không lắng nghe `signal`, hoặc response đã kịp về microtask queue ngay thời điểm gọi `.abort()`):
 1. **Lớp 1 — `AbortController` (`{ signal }`)**: Hủy trực tiếp request HTTP ở tầng mạng/Axios và tiết kiệm băng thông khi chuyển route hoặc `onBeforeUnmount`.
 2. **Lớp 2 — Monotonic Generation Counter (`seq`) + Route Match + `isUnmounted`**: Mỗi lần gọi mới tăng `tracker.seq` (và `abortAllRequests()` cũng tăng `seq`). Trước khi ghi state trong `try`/`catch` hoặc tắt spinner trong `finally`, kiểm tra `!isUnmounted && seq === tracker.seq && !controller.signal.aborted && currentRouteId === targetLessonId`. Nhờ đó mọi response hoặc lỗi lỗi thời đều bị chặn tuyệt đối.
+
+
+---
+
+## 285. Backward-Compatible Bounded Pagination with Deterministic Tie-Breaking 🟢
+
+### Khái niệm là gì?
+
+Khi tối ưu một endpoint từng trả về `List<T>` không giới hạn (`GET /api/v1/lessons/{id}/resources`) sang phân trang cho production traffic:
+1. **Giữ tương thích ngược kép ở Controller & Frontend Adapter**:
+   - Nếu client không truyền `page` hoặc `size`, endpoint vẫn trả `List<ResourceRes>` như hợp đồng cũ nhưng được chặn ở mức `DEFAULT_RESOURCE_PAGE_SIZE = 50` thay vì tải vô hạn.
+   - Khi client truyền `page` hoặc `size` (đã validate `@Min(0)` và `@Min(1) @Max(100)`), endpoint trả `PageResponse<ResourceRes>`. Phía frontend (`learning.service.js`) gắn thêm metadata phân trang (`currentPage`, `pageSize`, `totalPages`, `totalElements`, `data`) lên mảng trả về để các caller cũ dùng `.map()`/`.length` vẫn hoạt động bình thường.
+2. **Thứ tự xác định (`sortOrder ASC, id ASC`)**:
+   - Nếu chỉ sắp xếp theo `sortOrder`, nhiều tài nguyên có cùng `sortOrder` có thể đổi chỗ giữa các trang khi DB thực thi `LIMIT/OFFSET`. Bổ sung `r.id ASC` làm tie-breaker giúp các trang luôn ổn định và không lặp/bỏ sót phần tử.

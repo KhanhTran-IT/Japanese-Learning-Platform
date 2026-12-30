@@ -4110,3 +4110,22 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 2. Trong `LessonLearningPage.vue`, bổ sung 4 tracker độc lập (`lesson`, `resources`, `curriculum`, `quizzes`) kết hợp `AbortController` và biến đếm đơn điệu `seq`, kiểm tra `isCurrentLessonRequest` (`!isUnmounted`, `seq === tracker.seq`, `!signal.aborted`, khớp `route.params.id`) trước khi ghi state và tắt loading.
 3. Hủy toàn bộ request đang chạy qua `abortAllRequests()` khi đổi `route.params.id` và trong `onBeforeUnmount`, đồng thời bỏ qua `isCanceledError`.
 4. Bổ sung Vitest deferred-promise tests cho điều hướng nhanh, response/lỗi đến muộn, và abort khi unmount -> **24/24 PASS** + `vite build` thành công.
+
+
+---
+
+### Bug #115: Unbounded Lesson Resource Retrieval & Non-Deterministic Ordering (#579)
+
+- **Ngày phát hiện:** 30/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟡 Medium (Scalability & Pagination Stability: `GET /api/v1/lessons/{id}/resources` trước đây dùng `findByLessonIdOrderBySortOrderAsc(lessonId)` tải toàn bộ `List<LessonResource>` không giới hạn kích thước và không có tie-breaker `id ASC`, dễ gây phình payload/bộ nhớ DB với bài học nhiều tài nguyên và thứ tự không xác định khi trùng `sortOrder`)
+- **Thành phần ảnh hưởng:**
+  - [`LessonResourceRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/repository/LessonResourceRepository.java), [`LearningService.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_learning/service/LearningService.java), [`LearningServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_learning/service/LearningServiceImpl.java), [`LearningController.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_learning/controller/LearningController.java)
+  - [`learning.service.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/learning.service.js), [`LessonLearningPage.vue`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/student/LessonLearningPage.vue)
+  - [`LearningServiceImplTest.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_learning/service/LearningServiceImplTest.java), [`ContentPublicationBoundaryIT.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_course/controller/ContentPublicationBoundaryIT.java), [`learning.service.spec.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/services/learning.service.spec.js), [`LessonLearningPage.spec.js`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/frontend/src/pages/student/LessonLearningPage.spec.js)
+
+**Cách fix:**
+1. Thêm `ORDER BY r.sortOrder ASC, r.id ASC` và phương thức phân trang `findPageByLessonId(Long lessonId, Pageable pageable)` có `countQuery` tường minh trong `LessonResourceRepository`.
+2. Thêm `LearningService.getLessonResources(Long lessonId, int page, int size)` giới hạn `DEFAULT_RESOURCE_PAGE_SIZE = 50`, `MAX_RESOURCE_PAGE_SIZE = 100` (clamp `page >= 0` và `1 <= size <= 100`), đồng thời giới hạn bản legacy `getLessonResources(lessonId)` ở trang `0` kích thước `50`.
+3. Cập nhật `LearningController` nhận tùy chọn `@Min(0) Integer page` và `@Min(1) @Max(100) Integer size` (trả `PageResponse<ResourceRes>` khi có phân trang, hoặc `List<ResourceRes>` tối đa 50 khi không truyền; invalid params trả `400` với `code = 1005`).
+4. Cập nhật `learning.service.js` và `LessonLearningPage.vue` gọi phân trang `size = 20` kèm `{ signal }` và thanh Prev/Next -> Backend **15/15 PASS**, Frontend **19/19 PASS** + `vite build` thành công.
