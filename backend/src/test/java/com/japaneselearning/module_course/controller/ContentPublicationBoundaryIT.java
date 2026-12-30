@@ -712,6 +712,53 @@ public class ContentPublicationBoundaryIT {
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.code").value(4005));
         }
+
+        @Test
+        @WithMockUser(username = "enrolled@example.com", roles = "STUDENT")
+        @DisplayName("Large resource collection is bounded to 50 for legacy list and supports deterministic paginated queries")
+        void resources_LargeCollection_BoundedAndDeterministic() throws Exception {
+            // publishedNonPreviewLesson already has 1 resource (sortOrder=1); add 59 more with tied sortOrders
+            for (int i = 2; i <= 60; i++) {
+                resourceRepository.save(LessonResource.builder()
+                        .lesson(publishedNonPreviewLesson)
+                        .title("Tài liệu mở rộng " + i)
+                        .resourceType(ResourceType.PDF)
+                        .fileUrl("https://example.com/resource-" + i + ".pdf")
+                        .fileSize(2048L)
+                        .sortOrder(i <= 10 ? 1 : i)
+                        .build());
+            }
+
+            // 1. Backward-compatible unparameterized call is bounded to MAX 50 items
+            mockMvc.perform(get("/api/v1/lessons/" + publishedNonPreviewLesson.getId() + "/resources")
+                            .contentType(MediaType.APPLICATION_JSON))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.code").value(1000))
+                    .andExpect(jsonPath("$.result", hasSize(50)));
+
+            // 2. Paginated call returns PageResponse with deterministic sortOrder ASC, id ASC ordering
+            mockMvc.perform(get("/api/v1/lessons/" + publishedNonPreviewLesson.getId() + "/resources")
+                            .param("page", "0")
+                            .param("size", "5")
+                            .contentType(MediaType.APPLICATION_JSON))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.code").value(1000))
+                    .andExpect(jsonPath("$.result.currentPage").value(0))
+                    .andExpect(jsonPath("$.result.pageSize").value(5))
+                    .andExpect(jsonPath("$.result.totalElements").value(60))
+                    .andExpect(jsonPath("$.result.totalPages").value(12))
+                    .andExpect(jsonPath("$.result.data", hasSize(5)))
+                    .andExpect(jsonPath("$.result.data[0].title").value("Tài liệu bài 1.2 PDF"))
+                    .andExpect(jsonPath("$.result.data[1].title").value("Tài liệu mở rộng 2"));
+
+            // 3. Invalid pagination params rejected with 400 INVALID_REQUEST
+            mockMvc.perform(get("/api/v1/lessons/" + publishedNonPreviewLesson.getId() + "/resources")
+                            .param("page", "-1")
+                            .param("size", "101")
+                            .contentType(MediaType.APPLICATION_JSON))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value(1005));
+        }
     }
 
     // =========================================================================

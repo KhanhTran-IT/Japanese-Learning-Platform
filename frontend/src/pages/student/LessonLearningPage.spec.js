@@ -291,7 +291,7 @@ describe('LessonLearningPage.vue', () => {
       capturedSignals.push({ type: 'detail', id, signal: cfg?.signal })
       return Number(id) === 1 ? lesson1Detail.promise : lesson2Detail.promise
     })
-    LearningService.getLessonResources.mockImplementation((id, cfg) => {
+    LearningService.getLessonResources.mockImplementation((id, _params, cfg) => {
       capturedSignals.push({ type: 'resources', id, signal: cfg?.signal })
       return Number(id) === 1 ? lesson1Resources.promise : lesson2Resources.promise
     })
@@ -372,7 +372,7 @@ describe('LessonLearningPage.vue', () => {
       activeSignals.push({ type: 'detail', id, signal: cfg?.signal })
       return Number(id) === 1 ? lesson1Detail.promise : lesson2Detail.promise
     })
-    LearningService.getLessonResources.mockImplementation((id, cfg) => {
+    LearningService.getLessonResources.mockImplementation((id, _params, cfg) => {
       activeSignals.push({ type: 'resources', id, signal: cfg?.signal })
       return lesson2Resources.promise
     })
@@ -413,5 +413,50 @@ describe('LessonLearningPage.vue', () => {
     wrapper.unmount()
     expect(activeSignals.length).toBeGreaterThanOrEqual(3)
     expect(activeSignals.every(entry => entry.signal?.aborted)).toBe(true)
+  })
+
+  it('paginates lesson resources and navigates across resource pages', async () => {
+    const page0 = Object.assign(
+      [{ id: 101, title: 'Resource Page 0', resourceType: 'PDF', fileUrl: 'https://example.com/0.pdf', fileSize: 1024 }],
+      { currentPage: 0, pageSize: 20, totalPages: 2, totalElements: 25 }
+    )
+    const page1 = Object.assign(
+      [{ id: 102, title: 'Resource Page 1', resourceType: 'PDF', fileUrl: 'https://example.com/1.pdf', fileSize: 2048 }],
+      { currentPage: 1, pageSize: 20, totalPages: 2, totalElements: 25 }
+    )
+
+    LearningService.getLessonResources
+      .mockResolvedValueOnce({ data: { code: 1000, result: page0 } })
+      .mockResolvedValueOnce({ data: { code: 1000, result: page1 } })
+
+    const wrapper = mountPage({
+      global: {
+        stubs: {
+          'router-link': true,
+          'LearningCurriculumSidebar': LearningCurriculumSidebarStub
+        }
+      }
+    })
+
+    await flushPromises()
+    expect(LearningService.getLessonResources).toHaveBeenCalledWith(
+      1,
+      { page: 0, size: 20 },
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
+    expect(wrapper.text()).toContain('Resource Page 0')
+    expect(wrapper.find('[data-testid="lesson-resources-pagination"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Trang 1 / 2')
+
+    await wrapper.find('[data-testid="lesson-resources-next-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(LearningService.getLessonResources).toHaveBeenLastCalledWith(
+      1,
+      { page: 1, size: 20 },
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
+    expect(wrapper.text()).toContain('Resource Page 1')
+    expect(wrapper.text()).toContain('Trang 2 / 2')
   })
 })

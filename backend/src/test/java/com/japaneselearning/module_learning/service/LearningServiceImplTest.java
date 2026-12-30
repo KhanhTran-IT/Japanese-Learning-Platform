@@ -2,10 +2,14 @@ package com.japaneselearning.module_learning.service;
 
 import com.japaneselearning.common.exception.AppException;
 import com.japaneselearning.common.exception.ErrorCode;
+import com.japaneselearning.common.response.PageResponse;
+import com.japaneselearning.module_course.dto.ResourceRes;
 import com.japaneselearning.module_course.entity.Course;
 import com.japaneselearning.module_course.entity.CourseSection;
 import com.japaneselearning.module_course.entity.Lesson;
+import com.japaneselearning.module_course.entity.LessonResource;
 import com.japaneselearning.module_course.enums.CourseStatus;
+import com.japaneselearning.module_course.enums.ResourceType;
 import com.japaneselearning.module_course.repository.CourseSectionRepository;
 import com.japaneselearning.module_course.repository.LessonRepository;
 import com.japaneselearning.module_course.repository.LessonResourceRepository;
@@ -221,6 +225,39 @@ class LearningServiceImplTest {
                 .isInstanceOf(AppException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.FORBIDDEN_ACCESS);
+    }
+
+    @Test
+    @DisplayName("getLessonResources uses bounded page query and clamps oversized page size to 100")
+    void getLessonResources_usesBoundedPageQueryAndClampsSize() {
+        CourseSection section1 = CourseSection.builder().id(1L).course(course).title("Section 1").sortOrder(1).status(CourseStatus.PUBLISHED).build();
+        Lesson lesson11 = Lesson.builder().id(11L).course(course).section(section1).title("L1.1").sortOrder(1).status(CourseStatus.PUBLISHED).isPreview(true).build();
+        LessonResource resource = LessonResource.builder()
+                .id(501L)
+                .lesson(lesson11)
+                .title("Grammar Notes")
+                .resourceType(ResourceType.PDF)
+                .fileUrl("https://cdn.example.com/notes.pdf")
+                .fileSize(1024L)
+                .sortOrder(1)
+                .build();
+
+        when(lessonRepository.findById(11L)).thenReturn(Optional.of(lesson11));
+        when(resourceRepository.findPageByLessonId(eq(11L), eq(PageRequest.of(0, 50))))
+                .thenReturn(new PageImpl<>(List.of(resource), PageRequest.of(0, 50), 1));
+        when(resourceRepository.findPageByLessonId(eq(11L), eq(PageRequest.of(0, 100))))
+                .thenReturn(new PageImpl<>(List.of(resource), PageRequest.of(0, 100), 1));
+
+        List<ResourceRes> defaultRes = learningService.getLessonResources(11L);
+        assertThat(defaultRes).hasSize(1);
+        assertThat(defaultRes.get(0).getTitle()).isEqualTo("Grammar Notes");
+
+        PageResponse<ResourceRes> clampedPage = learningService.getLessonResources(11L, -2, 500);
+        assertThat(clampedPage.getCurrentPage()).isEqualTo(0);
+        assertThat(clampedPage.getPageSize()).isEqualTo(100);
+        assertThat(clampedPage.getTotalElements()).isEqualTo(1L);
+
+        verify(resourceRepository, never()).findByLessonIdOrderBySortOrderAsc(any());
     }
 
     private CourseSectionRepository.SectionCurriculumProjection sectionProjection(Long id, String title, Integer sortOrder) {
