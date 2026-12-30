@@ -7629,3 +7629,16 @@ Trả lời:
 - `AbortController` hủy kết nối HTTP ở tầng trình duyệt/Axios khi đổi route hoặc unmount, tránh lãng phí băng thông và server load.
 - Tuy nhiên, nếu một response đã hoàn tất trước khi `.abort()` kịp chặn hoặc gặp transport/mock bỏ qua `signal`, `seq` tăng đơn điệu cùng kiểm tra `route.params.id` và `isUnmounted` sẽ đảm bảo promise cũ không bao giờ ghi đè state hay tắt `isLoading` của request mới.
 - Ngoài ra, trong test Vitest với `reactive(mockRoute)`, cần unmount các wrapper sau mỗi test để watcher cũ không bị rò rỉ sang test sau.
+
+
+---
+
+## Bounded & Deterministic Lesson Resource Retrieval (#579)
+
+#### Câu 1: Làm thế nào để chuyển một endpoint trả `List<T>` không giới hạn sang phân trang mà không làm gãy các caller cũ ở backend lẫn frontend?
+
+Trả lời:
+- Ở **Service**, giữ nguyên signature `getLessonResources(Long lessonId)` trả `List<ResourceRes>` nhưng ủy quyền sang `getLessonResources(lessonId, 0, DEFAULT_RESOURCE_PAGE_SIZE).getData()` (`50` phần tử) để loại bỏ truy vấn không giới hạn.
+- Ở **Controller**, chỉ trả `PageResponse<ResourceRes>` khi client truyền `page != null || size != null` (validate `page >= 0`, `1 <= size <= 100`, vi phạm trả HTTP 400 `INVALID_REQUEST` `1005`); khi bỏ qua cả hai vẫn trả `List<ResourceRes>` tối đa `50` phần tử.
+- Ở **Repository**, luôn dùng `ORDER BY r.sortOrder ASC, r.id ASC` để phân trang `LIMIT/OFFSET` xác định khi trùng `sortOrder`.
+- Ở **Frontend**, `learningService.getLessonResources` hỗ trợ linh hoạt `(lessonId)`, `(lessonId, { signal })`, và `(lessonId, { page, size }, { signal })`, đồng thời gắn metadata phân trang lên mảng kết quả để `LessonLearningPage.vue` điều hướng Prev/Next (`size = 20`) mà không phá vỡ caller cũ.
