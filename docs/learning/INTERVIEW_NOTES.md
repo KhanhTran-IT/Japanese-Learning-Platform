@@ -7642,3 +7642,14 @@ Trả lời:
 - Ở **Controller**, chỉ trả `PageResponse<ResourceRes>` khi client truyền `page != null || size != null` (validate `page >= 0`, `1 <= size <= 100`, vi phạm trả HTTP 400 `INVALID_REQUEST` `1005`); khi bỏ qua cả hai vẫn trả `List<ResourceRes>` tối đa `50` phần tử.
 - Ở **Repository**, luôn dùng `ORDER BY r.sortOrder ASC, r.id ASC` để phân trang `LIMIT/OFFSET` xác định khi trùng `sortOrder`.
 - Ở **Frontend**, `learningService.getLessonResources` hỗ trợ linh hoạt `(lessonId)`, `(lessonId, { signal })`, và `(lessonId, { page, size }, { signal })`, đồng thời gắn metadata phân trang lên mảng kết quả để `LessonLearningPage.vue` điều hướng Prev/Next (`size = 20`) mà không phá vỡ caller cũ.
+
+
+---
+
+## CurriculumCacheService Resilience During Redis Outages (#582)
+
+#### Câu 1: Vì sao khi hết thời gian cooldown của Redis cache cần dùng `AtomicBoolean probeInFlight` thay vì mở mạch ngay cho tất cả request?
+
+Trả lời:
+- Nếu cho tất cả request đồng loạt gọi Redis ngay thời điểm hết cooldown (thundering herd), khi Redis vẫn đang chết, hàng loạt thread sẽ cùng bị kẹt chờ timeout mạng và cùng mở lại cooldown.
+- Dùng `probeInFlight.compareAndSet(false, true)` đảm bảo chỉ **duy nhất 1 luồng** được cấp phép `PROBE` gọi Redis, trong khi các luồng đồng thời khác vẫn đi đường fallback DB ngay lập tức. Nếu probe thành công mới reset mạch và ghi nhận metric `app.curriculum.cache.recoveries`; nếu probe thất bại sẽ gia hạn cooldown thêm một chu kỳ và giải phóng `probeInFlight` trong khối `finally`.

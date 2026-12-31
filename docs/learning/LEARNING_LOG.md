@@ -9516,3 +9516,40 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Giữ tương thích ngược cho `getLessonResources(lessonId)` và caller không truyền query params
 - [x] Frontend phân trang `size = 20` kèm `AbortSignal` và điều khiển Prev/Next
 - [x] Backend (`15/15`) & Frontend (`19/19` + build) pass 100%
+
+
+---
+
+### 31/12/2026 - Bounded Cooldown, Metrics & Auto-Recovery cho `CurriculumCacheService` (#582)
+
+### 1. Mục tiêu
+
+- Ngăn `CurriculumCacheService` gọi lặp lại Redis và ghi stack trace `WARN` trên mọi request khi Redis gặp sự cố.
+- Bổ sung cơ chế cooldown có giới hạn, tự động khôi phục (single-probe half-open recovery) khi Redis khỏe lại, và giữ nguyên fallback về database.
+- Xuất các metric Micrometer về lỗi cache, cooldown, số request bỏ qua, và khôi phục.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`CurriculumCacheService`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/service/CurriculumCacheService.java) & [`application.yml`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/application.yml):
+  - Cấu hình `app.learning.curriculum.cache-failure-threshold` (mặc định `3`) và `app.learning.curriculum.cache-failure-cooldown-seconds` (mặc định `30s`).
+  - Dùng `consecutiveFailures`, `cooldownUntil`, `probeInFlight` (`AtomicBoolean`) để ngắt mạch tạm thời khi vượt ngưỡng lỗi, chỉ cho phép 1 luồng thăm dò (`RedisPermit.PROBE`) khi hết cooldown, và ghi nhận danh sách eviction bị hoãn (`pendingEvictions`, tối đa `1000`) để phát lại khi Redis phục hồi.
+  - Tách `JsonProcessingException` (`type=serialization`) khỏi lỗi Redis (`type=redis`) để không kích hoạt cooldown oan; log ngắn gọn ở `WARN` và đẩy stack trace xuống `DEBUG`.
+  - Metrics Micrometer: `app.curriculum.cache.operations`, `app.curriculum.cache.failures`, `app.curriculum.cache.cooldown.entered`, `app.curriculum.cache.cooldown.skipped`, `app.curriculum.cache.recoveries`, và gauge `app.curriculum.cache.circuit.open`.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- `mvn test -Dtest="CurriculumCacheServiceTest,LearningServiceImplTest"` -> **12/12 passed** (`CurriculumCacheServiceTest`: 8/8, `LearningServiceImplTest`: 4/4, 0 failures, 0 errors, 0 skipped).
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Ngưỡng lỗi liên tiếp và cooldown có thể cấu hình (`3` lỗi / `30s`)
+- [x] Trong cooldown bỏ qua toàn bộ Redis calls cho `get`, `put`, `evict` và không spam stack trace
+- [x] Single-probe recovery khi hết cooldown và phát lại `pendingEvictions` có giới hạn
+- [x] Tách lỗi serialization khỏi Redis outage cooldown
+- [x] Đầy đủ Micrometer metrics & `CurriculumCacheServiceTest` (`8/8`) pass 100%
