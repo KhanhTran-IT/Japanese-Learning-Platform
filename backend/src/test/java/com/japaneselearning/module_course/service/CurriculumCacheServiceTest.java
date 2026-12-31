@@ -1,6 +1,7 @@
 package com.japaneselearning.module_course.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -12,10 +13,15 @@ import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -146,6 +152,169 @@ class CurriculumCacheServiceTest {
         assertThat(cacheService.getCachedPage(10L, 0, 50)).isNull();
         cacheService.putCachedPage(10L, 0, 50, samplePage(1L, "Fallback"));
         cacheService.evictCourseCurriculum(10L);
+    }
+
+    @Test
+    @DisplayName("Enters bounded cooldown after threshold failures, skips Redis calls, and extends cooldown if probe fails")
+    void repeatedFailures_enterCooldown_skipRedisCalls_andExtendOnFailedProbe() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-31T12:00:00Z"));
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+        CurriculumCacheService resilientCache = new CurriculumCacheService(
+                redisTemplate,
+                objectMapper,
+                Duration.ofMinutes(5),
+                3,
+                Duration.ofSeconds(30),
+                clock,
+                meterRegistry
+        );
+
+        when(valueOperations.get(anyString())).thenThrow(new RedisConnectionFailureException("Redis down"));
+        doThrow(new RedisConnectionFailureException("Redis down"))
+                .when(valueOperations).setIfAbsent(anyString(), anyString());
+
+        // 1-3: First 3 failures hit Redis and trip cooldown on the 3rd failure
+        assertThat(resilientCache.getCachedPage(10L, 0, 50)).isNull();
+        assertThat(resilientCache.isCircuitOpen()).isFalse();
+        assertThat(resilientCache.getConsecutiveFailures()).isEqualTo(1);
+
+        resilientCache.putCachedPage(10L, 0, 50, samplePage(1L, "Fallback"));
+        assertThat(resilientCache.isCircuitOpen()).isFalse();
+        assertThat(resilientCache.getConsecutiveFailures()).isEqualTo(2);
+
+        resilientCache.evictCourseCurriculum(10L);
+        assertThat(resilientCache.isCircuitOpen()).isTrue();
+        assertThat(resilientCache.getConsecutiveFailures()).isEqualTo(3);
+        assertThat(meterRegistry.get("app.curriculum.cache.cooldown.entered").counter().count()).isEqualTo(1.0);
+        assertThat(meterRegistry.get("app.curriculum.cache.circuit.open").gauge().value()).isEqualTo(1.0);
+
+        verify(valueOperations, times(2)).get(anyString());
+        verify(valueOperations, times(1)).setIfAbsent(anyString(), anyString());
+
+        // During cooldown: zero Redis calls for get, put, and evict
+        clock.advance(Duration.ofSeconds(15));
+        assertThat(resilientCache.getCachedPage(10L, 0, 50)).isNull();
+        resilientCache.putCachedPage(10L, 0, 50, samplePage(2L, "Skipped"));
+        resilientCache.evictCourseCurriculum(99L);
+
+        verifyNoMoreInteractions(valueOperations);
+        assertThat(meterRegistry.get("app.curriculum.cache.cooldown.skipped").tag("operation", "get").counter().count()).isEqualTo(1.0);
+        assertThat(meterRegistry.get("app.curriculum.cache.cooldown.skipped").tag("operation", "put").counter().count()).isEqualTo(1.0);
+        assertThat(meterRegistry.get("app.curriculum.cache.cooldown.skipped").tag("operation", "evict").counter().count()).isEqualTo(1.0);
+
+        // After cooldown expires: single probe hits Redis; since Redis is still down, cooldown extends
+        clock.advance(Duration.ofSeconds(16));
+        assertThat(resilientCache.getCachedPage(10L, 0, 50)).isNull();
+        verify(valueOperations, times(3)).get(anyString());
+        assertThat(resilientCache.isCircuitOpen()).isTrue();
+        assertThat(meterRegistry.get("app.curriculum.cache.cooldown.entered").counter().count()).isEqualTo(2.0);
+
+        // Extended cooldown blocks calls again
+        assertThat(resilientCache.getCachedPage(10L, 0, 50)).isNull();
+        verifyNoMoreInteractions(valueOperations);
+    }
+
+    @Test
+    @DisplayName("Automatically recovers after cooldown when Redis becomes healthy, replays deferred evictions, and resumes caching")
+    void recoveryAfterCooldown_resumesNormalReadsWritesAndReplaysDeferredEvictions() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-31T12:00:00Z"));
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+        CurriculumCacheService resilientCache = new CurriculumCacheService(
+                redisTemplate,
+                objectMapper,
+                Duration.ofMinutes(5),
+                2,
+                Duration.ofSeconds(30),
+                clock,
+                meterRegistry
+        );
+
+        when(valueOperations.get(anyString())).thenThrow(new RedisConnectionFailureException("Redis down"));
+
+        // 2 failures -> enter cooldown
+        assertThat(resilientCache.getCachedPage(10L, 0, 50)).isNull();
+        assertThat(resilientCache.getCachedPage(10L, 0, 50)).isNull();
+        assertThat(resilientCache.isCircuitOpen()).isTrue();
+
+        // Eviction requested during outage is deferred instead of hitting Redis
+        resilientCache.evictCourseCurriculum(77L);
+        verify(valueOperations, times(2)).get(anyString());
+        verifyNoMoreInteractions(valueOperations);
+
+        // Redis becomes healthy and cooldown expires
+        clock.advance(Duration.ofSeconds(31));
+        Map<String, String> redisStore = new HashMap<>();
+        redisStore.put("learning:curriculum:ver:77", "1");
+        reset(valueOperations);
+        stubInMemoryRedis(redisStore);
+
+        // Probe read succeeds (miss), marks recovery, and replays deferred eviction for course 77
+        assertThat(resilientCache.getCachedPage(10L, 0, 50)).isNull();
+        assertThat(resilientCache.isCircuitOpen()).isFalse();
+        assertThat(resilientCache.getConsecutiveFailures()).isEqualTo(0);
+        assertThat(meterRegistry.get("app.curriculum.cache.recoveries").counter().count()).isEqualTo(1.0);
+        assertThat(meterRegistry.get("app.curriculum.cache.circuit.open").gauge().value()).isEqualTo(0.0);
+        assertThat(redisStore).containsEntry("learning:curriculum:ver:77", "2");
+
+        // Normal reads & writes resume immediately
+        CurriculumCacheService.CachedCurriculumPage payload = samplePage(55L, "Recovered Lesson");
+        resilientCache.putCachedPage(10L, 0, 50, payload);
+        CurriculumCacheService.CachedCurriculumPage hit = resilientCache.getCachedPage(10L, 0, 50);
+        assertThat(hit).isNotNull();
+        assertThat(hit.getLessons().get(0).getTitle()).isEqualTo("Recovered Lesson");
+        assertThat(meterRegistry.get("app.curriculum.cache.operations").tag("operation", "get").tag("outcome", "hit").counter().count()).isEqualTo(1.0);
+        assertThat(meterRegistry.get("app.curriculum.cache.operations").tag("operation", "put").tag("outcome", "success").counter().count()).isEqualTo(1.0);
+    }
+
+    @Test
+    @DisplayName("Serialization errors record failure metric without tripping Redis outage cooldown")
+    void serializationError_doesNotOpenRedisCircuit() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-31T12:00:00Z"));
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+        CurriculumCacheService resilientCache = new CurriculumCacheService(
+                redisTemplate,
+                objectMapper,
+                Duration.ofMinutes(5),
+                1,
+                Duration.ofSeconds(30),
+                clock,
+                meterRegistry
+        );
+
+        when(valueOperations.get("learning:curriculum:ver:10")).thenReturn("1");
+        when(valueOperations.get("learning:curriculum:page:10:v1:p0:s50")).thenReturn("{invalid-json");
+
+        assertThat(resilientCache.getCachedPage(10L, 0, 50)).isNull();
+        assertThat(resilientCache.isCircuitOpen()).isFalse();
+        assertThat(resilientCache.getConsecutiveFailures()).isEqualTo(0);
+        assertThat(meterRegistry.get("app.curriculum.cache.failures").tag("operation", "get").tag("type", "serialization").counter().count()).isEqualTo(1.0);
+    }
+
+    private static final class MutableClock extends Clock {
+        private final AtomicReference<Instant> current;
+
+        private MutableClock(Instant initial) {
+            this.current = new AtomicReference<>(initial);
+        }
+
+        private void advance(Duration duration) {
+            current.updateAndGet(now -> now.plus(duration));
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return current.get();
+        }
     }
 
     private void stubInMemoryRedis(Map<String, String> store) {

@@ -95,6 +95,8 @@ app:
   learning:
     curriculum:
       cache-ttl-seconds: ${LEARNING_CURRICULUM_CACHE_TTL_SECONDS:300}
+      cache-failure-threshold: ${LEARNING_CURRICULUM_CACHE_FAILURE_THRESHOLD:3}
+      cache-failure-cooldown-seconds: ${LEARNING_CURRICULUM_CACHE_FAILURE_COOLDOWN_SECONDS:30}
   media:
     require-https: false
   payment:
