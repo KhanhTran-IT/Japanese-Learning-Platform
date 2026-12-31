@@ -4129,3 +4129,21 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 2. Thêm `LearningService.getLessonResources(Long lessonId, int page, int size)` giới hạn `DEFAULT_RESOURCE_PAGE_SIZE = 50`, `MAX_RESOURCE_PAGE_SIZE = 100` (clamp `page >= 0` và `1 <= size <= 100`), đồng thời giới hạn bản legacy `getLessonResources(lessonId)` ở trang `0` kích thước `50`.
 3. Cập nhật `LearningController` nhận tùy chọn `@Min(0) Integer page` và `@Min(1) @Max(100) Integer size` (trả `PageResponse<ResourceRes>` khi có phân trang, hoặc `List<ResourceRes>` tối đa 50 khi không truyền; invalid params trả `400` với `code = 1005`).
 4. Cập nhật `learning.service.js` và `LessonLearningPage.vue` gọi phân trang `size = 20` kèm `{ signal }` và thanh Prev/Next -> Backend **15/15 PASS**, Frontend **19/19 PASS** + `vite build` thành công.
+
+
+---
+
+### Bug #116: Repeated Redis Calls and Warning Stack Trace Spam During Outages in `CurriculumCacheService` (#582)
+
+- **Ngày phát hiện:** 31/12/2026
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟡 Medium (Resilience & Log Noise: Khi Redis mất kết nối, `CurriculumCacheService` vẫn thử gọi Redis ở mọi request `getCachedPage`, `putCachedPage`, `evictCourseCurriculum` và log `log.warn(..., ex)` kèm full stack trace liên tục, làm tăng độ trễ chờ timeout và gây ngập log)
+- **Thành phần ảnh hưởng:**
+  - [`CurriculumCacheService.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_course/service/CurriculumCacheService.java), [`application.yml`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/resources/application.yml)
+  - [`CurriculumCacheServiceTest.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_course/service/CurriculumCacheServiceTest.java)
+
+**Cách fix:**
+1. Thêm cơ chế đếm lỗi liên tiếp (`cache-failure-threshold = 3`) và cửa sổ cooldown (`cache-failure-cooldown-seconds = 30s`) cục bộ trong `CurriculumCacheService`, dùng `Clock` để kiểm thử xác định.
+2. Khi đang trong cooldown, short-circuit ngay các thao tác `get`/`put`/`evict` về DB fallback và hoãn `evictCourseCurriculum` vào `pendingEvictions` (tối đa `1000` phần tử) thay vì gọi Redis.
+3. Dùng `probeInFlight.compareAndSet(false, true)` cho phép đúng 1 luồng thăm dò khi hết cooldown: nếu thất bại sẽ gia hạn cooldown, nếu thành công sẽ reset bộ đếm lỗi và replay `pendingEvictions`.
+4. Chuyển stack trace xuống `DEBUG`, chỉ ghi cảnh báo ngắn gọn ở `WARN`, tách riêng lỗi `JsonProcessingException`, và bổ sung các metric `app.curriculum.cache.*` -> `CurriculumCacheServiceTest` + `LearningServiceImplTest` **12/12 PASS**.

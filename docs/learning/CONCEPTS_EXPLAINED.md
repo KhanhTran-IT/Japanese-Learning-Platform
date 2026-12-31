@@ -12652,3 +12652,15 @@ Khi tối ưu một endpoint từng trả về `List<T>` không giới hạn (`G
    - Khi client truyền `page` hoặc `size` (đã validate `@Min(0)` và `@Min(1) @Max(100)`), endpoint trả `PageResponse<ResourceRes>`. Phía frontend (`learning.service.js`) gắn thêm metadata phân trang (`currentPage`, `pageSize`, `totalPages`, `totalElements`, `data`) lên mảng trả về để các caller cũ dùng `.map()`/`.length` vẫn hoạt động bình thường.
 2. **Thứ tự xác định (`sortOrder ASC, id ASC`)**:
    - Nếu chỉ sắp xếp theo `sortOrder`, nhiều tài nguyên có cùng `sortOrder` có thể đổi chỗ giữa các trang khi DB thực thi `LIMIT/OFFSET`. Bổ sung `r.id ASC` làm tie-breaker giúp các trang luôn ổn định và không lặp/bỏ sót phần tử.
+
+
+---
+
+## 286. Bounded Failure Cooldown & Single-Probe Recovery at the Cache Boundary 🟢
+
+### Khái niệm là gì?
+
+Khi tầng cache (Redis) gặp sự cố, fallback về DB là chưa đủ nếu mỗi request vẫn cố gọi Redis (chịu timeout mạng) và in full stack trace vào log:
+1. **Bounded Cooldown (Ngắt mạch cục bộ)**: Sau `N` lỗi Redis liên tiếp (ví dụ `3`), cache chuyển sang trạng thái mở mạch trong `T` giây (`30s`). Mọi thao tác đọc/ghi/xóa trong khoảng `T` được bỏ qua ngay lập tức (`skipped_cooldown`), trả về fallback DB với chi phí gần như bằng 0.
+2. **Single-Probe Half-Open Recovery**: Khi hết `T` giây, thay vì để hàng trăm thread đồng loạt gọi Redis, dùng cờ nguyên tử `AtomicBoolean probeInFlight` (`compareAndSet(false, true)`) để chỉ 1 request thăm dò Redis. Nếu Redis vẫn lỗi thì gia hạn cooldown; nếu thành công thì đóng mạch, ghi nhận metric `recoveries`, và phát lại các eviction đã hoãn (`pendingEvictions`).
+3. **Tách lỗi Serialization**: Lỗi `JsonProcessingException` trên một key hỏng không phải sự cố hạ tầng Redis nên không được phép làm mở mạch toàn bộ cache.
