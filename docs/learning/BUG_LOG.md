@@ -4147,3 +4147,20 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 2. Khi đang trong cooldown, short-circuit ngay các thao tác `get`/`put`/`evict` về DB fallback và hoãn `evictCourseCurriculum` vào `pendingEvictions` (tối đa `1000` phần tử) thay vì gọi Redis.
 3. Dùng `probeInFlight.compareAndSet(false, true)` cho phép đúng 1 luồng thăm dò khi hết cooldown: nếu thất bại sẽ gia hạn cooldown, nếu thành công sẽ reset bộ đếm lỗi và replay `pendingEvictions`.
 4. Chuyển stack trace xuống `DEBUG`, chỉ ghi cảnh báo ngắn gọn ở `WARN`, tách riêng lỗi `JsonProcessingException`, và bổ sung các metric `app.curriculum.cache.*` -> `CurriculumCacheServiceTest` + `LearningServiceImplTest` **12/12 PASS**.
+
+
+---
+
+### Bug #117: Redundant Per-Quiz `validateQuizAccess` Queries in `QuizLearningServiceImpl.getLessonQuizzes` (#585)
+
+- **Ngày phát hiện:** 01/01/2027
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟡 Medium (N+1 Database Access: Mặc dù `getLessonQuizzes()` đã dùng batch queries cho question count, attempt count và latest attempt, vòng lặp lọc `validQuizzes` vẫn gọi `validateQuizAccess(quiz)` trên từng quiz, gây ra $2N$ truy vấn DB thừa (`userRepository.findByEmail` và `enrollmentRepository.existsByUserIdAndCourseIdAndStatusIn`) tỉ lệ tuyến tính với số quiz)
+- **Thành phần ảnh hưởng:**
+  - [`QuizLearningServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_quiz/service/QuizLearningServiceImpl.java)
+  - [`QuizPerformanceRegressionTest.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_quiz/service/QuizPerformanceRegressionTest.java)
+
+**Cách fix:**
+1. Loại bỏ lời gọi `validateQuizAccess(quiz)` trong `getLessonQuizzes()` và thay bằng `isAccessibleLessonQuiz(quiz, userId, lessonCourse, courseAccessCache)` kiểm tra in-memory `QuizStatus.PUBLISHED` / `CourseStatus.PUBLISHED` và tái sử dụng kết quả enrollment đã kiểm tra ở đầu request.
+2. Chỉ gọi `enrollmentRepository.existsByUserIdAndCourseIdAndStatusIn` bổ sung (và lưu vào `courseAccessCache`) khi quiz có `course` khác với `lesson.getCourse()`.
+3. Bổ sung regression test `getLessonQuizzes_checksAccessOncePerRequest_constantQueriesForManyQuizzes` (25 quiz) xác minh toàn bộ repository chỉ được gọi đúng 1 lần -> `QuizPerformanceRegressionTest`, `QuizLearningWorkflowIT`, `ContentPublicationBoundaryIT$QuizBoundaryTests` **28/28 PASS**.

@@ -7653,3 +7653,14 @@ Trả lời:
 Trả lời:
 - Nếu cho tất cả request đồng loạt gọi Redis ngay thời điểm hết cooldown (thundering herd), khi Redis vẫn đang chết, hàng loạt thread sẽ cùng bị kẹt chờ timeout mạng và cùng mở lại cooldown.
 - Dùng `probeInFlight.compareAndSet(false, true)` đảm bảo chỉ **duy nhất 1 luồng** được cấp phép `PROBE` gọi Redis, trong khi các luồng đồng thời khác vẫn đi đường fallback DB ngay lập tức. Nếu probe thành công mới reset mạch và ghi nhận metric `app.curriculum.cache.recoveries`; nếu probe thất bại sẽ gia hạn cooldown thêm một chu kỳ và giải phóng `probeInFlight` trong khối `finally`.
+
+
+---
+
+## Constant-Query Authorization in `getLessonQuizzes` (#585)
+
+#### Câu 1: Vì sao một endpoint đã dùng batch query (`COUNT ... GROUP BY`, `IN (...)`) vẫn có thể phát sinh $2N$ truy vấn DB theo số lượng phần tử?
+
+Trả lời:
+- Vì logic kiểm tra quyền truy cập thường được tách thành helper đơn lẻ như `validateQuizAccess(quiz)` (tự gọi `getCurrentUser()` -> truy vấn bảng `users` và gọi `existsByUserIdAndCourseIdAndStatusIn()` -> truy vấn bảng `enrollments`). Khi gọi helper này trong `stream().filter(...)` trên danh sách `N` quiz, mỗi quiz lại kích hoạt thêm 2 query.
+- Giải pháp là tách bước xác thực theo **phạm vi request** (kiểm tra user, lesson/section/course publication, và enrollment của course chứa lesson đúng 1 lần), sau đó lọc `N` quiz in-memory và dùng `verifyNoMoreInteractions(...)` trong regression test với tập lớn (25 quiz) để khóa chặt hành vi $O(1)$ query.

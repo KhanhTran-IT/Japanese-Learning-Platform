@@ -12664,3 +12664,14 @@ Khi tầng cache (Redis) gặp sự cố, fallback về DB là chưa đủ nếu
 1. **Bounded Cooldown (Ngắt mạch cục bộ)**: Sau `N` lỗi Redis liên tiếp (ví dụ `3`), cache chuyển sang trạng thái mở mạch trong `T` giây (`30s`). Mọi thao tác đọc/ghi/xóa trong khoảng `T` được bỏ qua ngay lập tức (`skipped_cooldown`), trả về fallback DB với chi phí gần như bằng 0.
 2. **Single-Probe Half-Open Recovery**: Khi hết `T` giây, thay vì để hàng trăm thread đồng loạt gọi Redis, dùng cờ nguyên tử `AtomicBoolean probeInFlight` (`compareAndSet(false, true)`) để chỉ 1 request thăm dò Redis. Nếu Redis vẫn lỗi thì gia hạn cooldown; nếu thành công thì đóng mạch, ghi nhận metric `recoveries`, và phát lại các eviction đã hoãn (`pendingEvictions`).
 3. **Tách lỗi Serialization**: Lỗi `JsonProcessingException` trên một key hỏng không phải sự cố hạ tầng Redis nên không được phép làm mở mạch toàn bộ cache.
+
+
+---
+
+## 287. Eliminating Hidden N+1 Authorization Checks Inside Batch Endpoints 🟢
+
+### Khái niệm là gì?
+
+Ngay cả khi đã gộp các truy vấn dữ liệu con bằng batch query (`IN (:quizIds)`), một endpoint vẫn có thể dính N+1 nếu tái sử dụng helper phân quyền đơn lẻ (`validateQuizAccess(quiz)`) bên trong vòng lặp:
+1. **Verify-Once, Filter-In-Memory**: Trong `getLessonQuizzes(lessonId)`, thông tin người dùng hiện tại, trạng thái `PUBLISHED` của lesson/section/course, và quyền ghi danh vào course của lesson đều là bất biến trong phạm vi một request. Kiểm tra chúng **một lần duy nhất** ở đầu hàm rồi lọc danh sách quiz bằng dữ liệu đã có trong bộ nhớ giúp độ phức tạp DB giữ ở mức hằng số $O(1)$ bất kể bài học có 2 hay 200 quiz.
+2. **Per-Request Memoization cho ngoại lệ hiếm gặp**: Nếu một entity con có thể tham chiếu khóa học khác cha (`quiz.getCourse() != lesson.getCourse()`), lưu kết quả vào `Map<Long, Boolean>` cục bộ theo request vừa giữ đúng ngữ nghĩa phân quyền vừa tránh lặp lại truy vấn.
