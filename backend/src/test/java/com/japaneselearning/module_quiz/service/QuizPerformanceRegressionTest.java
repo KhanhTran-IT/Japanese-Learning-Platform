@@ -257,6 +257,58 @@ class QuizPerformanceRegressionTest {
     }
 
     @Test
+    @DisplayName("getLessonQuizzes should check access once per request regardless of quiz count (constant DB queries)")
+    void getLessonQuizzes_checksAccessOncePerRequest_constantQueriesForManyQuizzes() {
+        Long lessonId = 20L;
+        int quizCount = 25;
+        List<Quiz> manyQuizzes = new ArrayList<>();
+        List<Long> expectedQuizIds = new ArrayList<>();
+        for (int i = 1; i <= quizCount; i++) {
+            long qId = 1000L + i;
+            expectedQuizIds.add(qId);
+            manyQuizzes.add(Quiz.builder()
+                    .id(qId)
+                    .course(course)
+                    .title("Quiz " + i)
+                    .status(QuizStatus.PUBLISHED)
+                    .maxAttempts(3)
+                    .passingScore(BigDecimal.valueOf(70.0))
+                    .build());
+        }
+
+        when(quizRepository.findByLessonIdAndStatus(lessonId, QuizStatus.PUBLISHED))
+                .thenReturn(manyQuizzes);
+        when(enrollmentRepository.existsByUserIdAndCourseIdAndStatusIn(eq(student.getId()), eq(course.getId()), any()))
+                .thenReturn(true);
+        when(questionRepository.countQuestionsByQuizIds(expectedQuizIds)).thenReturn(List.of());
+        when(attemptRepository.countAttemptsByUserIdAndQuizIds(student.getId(), expectedQuizIds)).thenReturn(List.of());
+        when(attemptRepository.findLatestAttemptsByUserIdAndQuizIds(student.getId(), expectedQuizIds)).thenReturn(List.of());
+
+        List<QuizDiscoveryRes> result = quizLearningService.getLessonQuizzes(lessonId);
+
+        assertThat(result).hasSize(quizCount);
+
+        // Access & user lookup must happen ONCE per request, never scaling with quizCount
+        verify(userRepository, times(1)).findByEmail("student@test.com");
+        verify(lessonRepository, times(1)).findById(lessonId);
+        verify(enrollmentRepository, times(1))
+                .existsByUserIdAndCourseIdAndStatusIn(eq(student.getId()), eq(course.getId()), any());
+        verify(quizRepository, times(1)).findByLessonIdAndStatus(lessonId, QuizStatus.PUBLISHED);
+        verify(questionRepository, times(1)).countQuestionsByQuizIds(expectedQuizIds);
+        verify(attemptRepository, times(1)).countAttemptsByUserIdAndQuizIds(student.getId(), expectedQuizIds);
+        verify(attemptRepository, times(1)).findLatestAttemptsByUserIdAndQuizIds(student.getId(), expectedQuizIds);
+
+        verifyNoMoreInteractions(
+                userRepository,
+                lessonRepository,
+                enrollmentRepository,
+                quizRepository,
+                questionRepository,
+                attemptRepository
+        );
+    }
+
+    @Test
     @DisplayName("getLessonQuizzes should return empty when no published quizzes exist")
     void getLessonQuizzes_shouldReturnEmptyWhenNoQuizzes() {
         Long lessonId = 30L;

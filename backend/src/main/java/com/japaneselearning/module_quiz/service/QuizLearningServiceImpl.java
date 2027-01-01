@@ -39,9 +39,11 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -653,26 +655,22 @@ public class QuizLearningServiceImpl implements QuizLearningService {
             throw new AppException(ErrorCode.LESSON_NOT_FOUND);
         }
 
-        // Student must be enrolled in the course
-        if (lesson.getCourse() != null) {
+        // Student must be enrolled in the course (checked once per request)
+        Course lessonCourse = lesson.getCourse();
+        Map<Long, Boolean> courseAccessCache = new HashMap<>();
+        if (lessonCourse != null) {
             boolean isEnrolled = enrollmentRepository.existsByUserIdAndCourseIdAndStatusIn(
-                    user.getId(), lesson.getCourse().getId(), EnrollmentAccessPolicy.ACCESSIBLE_STATUSES);
+                    user.getId(), lessonCourse.getId(), EnrollmentAccessPolicy.ACCESSIBLE_STATUSES);
             if (!isEnrolled) {
                 throw new AppException(ErrorCode.FORBIDDEN_ACCESS);
             }
+            courseAccessCache.put(lessonCourse.getId(), true);
         }
 
         List<Quiz> quizzes = quizRepository.findByLessonIdAndStatus(lessonId, QuizStatus.PUBLISHED);
 
         List<Quiz> validQuizzes = quizzes.stream()
-                .filter(quiz -> {
-                    try {
-                        validateQuizAccess(quiz);
-                        return true;
-                    } catch (AppException e) {
-                        return false;
-                    }
-                })
+                .filter(quiz -> isAccessibleLessonQuiz(quiz, user.getId(), lessonCourse, courseAccessCache))
                 .collect(Collectors.toList());
 
         if (validQuizzes.isEmpty()) {
@@ -806,6 +804,31 @@ public class QuizLearningServiceImpl implements QuizLearningService {
         if (!isEnrolled) {
             throw new AppException(ErrorCode.FORBIDDEN_ACCESS);
         }
+    }
+
+    private boolean isAccessibleLessonQuiz(
+            Quiz quiz,
+            Long userId,
+            Course lessonCourse,
+            Map<Long, Boolean> courseAccessCache) {
+        if (quiz.getStatus() != QuizStatus.PUBLISHED) {
+            return false;
+        }
+        Course quizCourse = quiz.getCourse();
+        if (quizCourse == null) {
+            return true;
+        }
+        if (quizCourse.getStatus() != CourseStatus.PUBLISHED) {
+            return false;
+        }
+        if (lessonCourse != null && Objects.equals(quizCourse.getId(), lessonCourse.getId())) {
+            return true;
+        }
+        return courseAccessCache.computeIfAbsent(
+                quizCourse.getId(),
+                courseId -> enrollmentRepository.existsByUserIdAndCourseIdAndStatusIn(
+                        userId, courseId, EnrollmentAccessPolicy.ACCESSIBLE_STATUSES)
+        );
     }
 
     private QuizResultRes buildResultRes(QuizAttempt attempt, Quiz quiz) {
