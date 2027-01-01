@@ -9553,3 +9553,36 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Single-probe recovery khi hết cooldown và phát lại `pendingEvictions` có giới hạn
 - [x] Tách lỗi serialization khỏi Redis outage cooldown
 - [x] Đầy đủ Micrometer metrics & `CurriculumCacheServiceTest` (`8/8`) pass 100%
+
+
+---
+
+### 01/01/2027 - Loại bỏ kiểm tra truy cập N+1 trong `QuizLearningServiceImpl.getLessonQuizzes` (#585)
+
+### 1. Mục tiêu
+
+- Loại bỏ các lời gọi `validateQuizAccess(quiz)` lặp lại theo từng quiz trong `QuizLearningServiceImpl.getLessonQuizzes(Long lessonId)` sau khi đã xác thực publication của bài học/chương/khóa học và quyền ghi danh (`EnrollmentAccessPolicy.ACCESSIBLE_STATUSES`) một lần ở đầu request.
+- Đảm bảo số lượng truy vấn DB là hằng số $O(1)$ không tăng theo số quiz trong bài học, đồng thời giữ nguyên mọi hành vi phân quyền và kiểm tra publication.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`QuizLearningServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_quiz/service/QuizLearningServiceImpl.java):
+  - Trước đây, dù đã kiểm tra user, lesson/section/course `PUBLISHED` và enrollment một lần ở đầu `getLessonQuizzes`, vòng lặp stream vẫn gọi `validateQuizAccess(quiz)` làm phát sinh thêm `1` query `userRepository.findByEmail` và `1` query `enrollmentRepository.existsByUserIdAndCourseIdAndStatusIn` cho **mỗi quiz**.
+  - Thay bằng `isAccessibleLessonQuiz(quiz, userId, lessonCourse, courseAccessCache)`: lọc `QuizStatus.PUBLISHED` và `quizCourse.getStatus() == PUBLISHED` in-memory, dùng lại kết quả enrollment của `lessonCourse`, và chỉ tra cứu (có cache theo request `courseAccessCache`) nếu quiz tham chiếu `course` khác với `lesson.getCourse()`.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- `mvn test -Dtest="QuizPerformanceRegressionTest,QuizLearningWorkflowIT,ContentPublicationBoundaryIT\$QuizBoundaryTests"` -> **28/28 passed** (`QuizPerformanceRegressionTest`: 4/4, `QuizLearningWorkflowIT`: 12/12, `ContentPublicationBoundaryIT$QuizBoundaryTests`: 12/12, 0 failures, 0 errors, 0 skipped).
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] Xác thực user, lesson publication và course enrollment đúng 1 lần mỗi request
+- [x] Giữ nguyên hành vi từ chối `LESSON_NOT_FOUND` (404) và `FORBIDDEN_ACCESS` (403)
+- [x] Fallback an toàn (có cache theo request) nếu quiz có `course` khác `lesson.getCourse()`
+- [x] Regression test với 25 quiz xác minh số query DB không đổi (`28/28` pass)
