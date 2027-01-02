@@ -832,7 +832,7 @@ public class QuizLearningServiceImpl implements QuizLearningService {
     }
 
     private QuizResultRes buildResultRes(QuizAttempt attempt, Quiz quiz) {
-        List<QuizAttemptAnswer> attemptAnswers = attemptAnswerRepository.findByAttemptId(attempt.getId());
+        List<QuizAttemptAnswer> attemptAnswers = attemptAnswerRepository.findByAttemptIdWithDetails(attempt.getId());
 
         List<Long> questionIds = attemptAnswers.stream()
                 .map(aa -> aa.getQuestion().getId())
@@ -842,18 +842,6 @@ public class QuizLearningServiceImpl implements QuizLearningService {
         Map<Long, List<Answer>> answersByQuestionId = questionIds.isEmpty() ? Map.of() :
                 answerRepository.findByQuestionIdInOrderBySortOrderAsc(questionIds).stream()
                         .collect(Collectors.groupingBy(a -> a.getQuestion().getId()));
-
-        // Build correct answer lookup per question
-        Map<Long, Answer> correctAnswerMap = new java.util.HashMap<>();
-        for (Long qId : questionIds) {
-            Answer correctAnswer = answersByQuestionId.getOrDefault(qId, List.of()).stream()
-                    .filter(a -> Boolean.TRUE.equals(a.getIsCorrect()))
-                    .findFirst()
-                    .orElse(null);
-            if (correctAnswer != null) {
-                correctAnswerMap.put(qId, correctAnswer);
-            }
-        }
 
         List<QuizResultAnswerRes> answerResList = attemptAnswers.stream().map(aa -> {
             Question q = aa.getQuestion();

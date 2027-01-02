@@ -508,7 +508,7 @@ class QuizLearningServiceImplTest {
                 .build();
 
         when(attemptRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(attempt));
-        when(attemptAnswerRepository.findByAttemptId(500L)).thenReturn(List.of(persistedAnswer));
+        when(attemptAnswerRepository.findByAttemptIdWithDetails(500L)).thenReturn(List.of(persistedAnswer));
         when(answerRepository.findByQuestionIdInOrderBySortOrderAsc(List.of(11L)))
                 .thenReturn(List.of(correctAns, wrongAns));
 
