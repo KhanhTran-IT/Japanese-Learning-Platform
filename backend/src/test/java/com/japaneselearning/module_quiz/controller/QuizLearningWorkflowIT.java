@@ -416,7 +416,7 @@ public class QuizLearningWorkflowIT {
     void getResult_AsOwner_ShowsFullDetails() throws Exception {
         attempt.setStatus(QuizAttemptStatus.SUBMITTED);
         when(quizAttemptRepository.findById(300L)).thenReturn(Optional.of(attempt));
-        when(quizAttemptAnswerRepository.findByAttemptId(300L)).thenReturn(List.of());
+        when(quizAttemptAnswerRepository.findByAttemptIdWithDetails(300L)).thenReturn(List.of());
 
         mockMvc.perform(get("/api/v1/quizzes/100/result/300"))
                 .andExpect(status().isOk())
