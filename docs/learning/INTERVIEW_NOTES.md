@@ -7664,3 +7664,14 @@ Trả lời:
 Trả lời:
 - Vì logic kiểm tra quyền truy cập thường được tách thành helper đơn lẻ như `validateQuizAccess(quiz)` (tự gọi `getCurrentUser()` -> truy vấn bảng `users` và gọi `existsByUserIdAndCourseIdAndStatusIn()` -> truy vấn bảng `enrollments`). Khi gọi helper này trong `stream().filter(...)` trên danh sách `N` quiz, mỗi quiz lại kích hoạt thêm 2 query.
 - Giải pháp là tách bước xác thực theo **phạm vi request** (kiểm tra user, lesson/section/course publication, và enrollment của course chứa lesson đúng 1 lần), sau đó lọc `N` quiz in-memory và dùng `verifyNoMoreInteractions(...)` trong regression test với tập lớn (25 quiz) để khóa chặt hành vi $O(1)$ query.
+
+
+---
+
+## Constant-Query Quiz Result Construction with `JOIN FETCH` (#588)
+
+#### Câu 1: Khi dùng `JOIN FETCH` để tối ưu `buildResultRes`, vì sao phải dùng `LEFT JOIN FETCH aa.answer` thay vì `JOIN FETCH aa.answer`, và cách kiểm chứng số query bằng Hibernate Statistics có lưu ý gì?
+
+Trả lời:
+- Câu hỏi dạng `FILL_BLANK` hoặc tự luận lưu `userAnswerText` và để `answer_id = NULL`. Nếu dùng inner `JOIN FETCH aa.answer`, toàn bộ câu trả lời dạng văn bản sẽ bị loại khỏi kết quả. `LEFT JOIN FETCH aa.answer` giữ lại đủ mọi dòng và khởi tạo sẵn `aa.getAnswer()` là `null` hoặc đối tượng `Answer` tương ứng.
+- Khi đo `stats.getPrepareStatementCount()` từ `SessionFactory.getStatistics()`, bộ đếm này là **global trên toàn `SessionFactory`** (bao gồm cả các `@Scheduled` thread chạy nền như `audit_outbox` polling). Vì vậy trong integration test đo số câu SQL (`QuizResultQueryCountIT`), cần tắt scheduler (`spring.task.scheduling.enabled=false`) và đặt `spring.jpa.open-in-view=false` để kết quả đo chính xác và ổn định tuyệt đối.

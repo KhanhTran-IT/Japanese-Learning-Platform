@@ -9586,3 +9586,37 @@ Map<Long, List<LessonRepository.LessonCurriculumProjection>> lessonsBySectionId 
 - [x] Giữ nguyên hành vi từ chối `LESSON_NOT_FOUND` (404) và `FORBIDDEN_ACCESS` (403)
 - [x] Fallback an toàn (có cache theo request) nếu quiz có `course` khác `lesson.getCourse()`
 - [x] Regression test với 25 quiz xác minh số query DB không đổi (`28/28` pass)
+
+
+---
+
+### 02/01/2027 - Tối ưu hóa `buildResultRes` bằng `JOIN FETCH` cho `QuizAttemptAnswer` (#588)
+
+### 1. Mục tiêu
+
+- Loại bỏ truy vấn lazy N+1 cho `Question` và `Answer` đã chọn trong `QuizLearningServiceImpl.buildResultRes(QuizAttempt, Quiz)`.
+- Giữ nguyên hợp đồng `QuizResultRes`, thứ tự câu trả lời xác định (`ORDER BY aa.id ASC`), và tương thích hoàn toàn với `spring.jpa.open-in-view=false`.
+- Chứng minh bằng integration test rằng số câu SQL không tăng khi số lượng câu hỏi trong attempt tăng lên.
+
+---
+
+### 2. Kiến thức cốt lõi
+
+- [`QuizAttemptAnswerRepository`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_quiz/repository/QuizAttemptAnswerRepository.java): bổ sung `findByAttemptIdWithDetails(Long attemptId)` sử dụng `JOIN FETCH aa.question q` và `LEFT JOIN FETCH aa.answer a` với `ORDER BY aa.id ASC`.
+- [`QuizLearningServiceImpl`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_quiz/service/QuizLearningServiceImpl.java): cập nhật `buildResultRes` gọi `findByAttemptIdWithDetails` và dọn bỏ biến `correctAnswerMap` dư thừa. Nhờ `LEFT JOIN FETCH`, các câu hỏi tự luận/điền khuyết (`aa.answer == null`) vẫn được tải đầy đủ trong cùng 1 truy vấn.
+
+---
+
+### 3. Kết quả & Kiểm thử
+
+- `mvn test -Dtest="QuizResultQueryCountIT,QuizLearningServiceImplTest,QuizLearningWorkflowIT,QuizSubmissionConcurrencyIT"` -> **43/43 passed** (0 failures, 0 errors, 0 skipped).
+- [`QuizResultQueryCountIT`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_quiz/service/QuizResultQueryCountIT.java) xác minh với `hibernate.generate_statistics=true` và `spring.jpa.open-in-view=false` rằng số câu SQL giữa attempt 2 câu và 20 câu bằng nhau tuyệt đối.
+
+---
+
+### 4. Checklist tự kiểm tra
+
+- [x] `JOIN FETCH aa.question` và `LEFT JOIN FETCH aa.answer` tải đủ dữ liệu trong 1 query
+- [x] Hỗ trợ cả câu trắc nghiệm (`SINGLE_CHOICE`) và điền khuyết (`FILL_BLANK` với `answer == null`)
+- [x] Giữ nguyên thứ tự `ORDER BY aa.id ASC` và hợp đồng `QuizResultRes`
+- [x] Integration test Hibernate Statistics (`43/43` pass) xác nhận số query hằng số

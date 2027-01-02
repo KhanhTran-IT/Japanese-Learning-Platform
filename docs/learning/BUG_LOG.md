@@ -4164,3 +4164,20 @@ Toàn bộ test suite:       353 backend tests ALL PASS (100% green, không rò 
 1. Loại bỏ lời gọi `validateQuizAccess(quiz)` trong `getLessonQuizzes()` và thay bằng `isAccessibleLessonQuiz(quiz, userId, lessonCourse, courseAccessCache)` kiểm tra in-memory `QuizStatus.PUBLISHED` / `CourseStatus.PUBLISHED` và tái sử dụng kết quả enrollment đã kiểm tra ở đầu request.
 2. Chỉ gọi `enrollmentRepository.existsByUserIdAndCourseIdAndStatusIn` bổ sung (và lưu vào `courseAccessCache`) khi quiz có `course` khác với `lesson.getCourse()`.
 3. Bổ sung regression test `getLessonQuizzes_checksAccessOncePerRequest_constantQueriesForManyQuizzes` (25 quiz) xác minh toàn bộ repository chỉ được gọi đúng 1 lần -> `QuizPerformanceRegressionTest`, `QuizLearningWorkflowIT`, `ContentPublicationBoundaryIT$QuizBoundaryTests` **28/28 PASS**.
+
+
+---
+
+### Bug #118: Lazy Per-Answer `Question` & `Answer` N+1 Queries in `buildResultRes` (#588)
+
+- **Ngày phát hiện:** 02/01/2027
+- **Trạng thái:** ✅ Đã sửa
+- **Mức độ:** 🟡 Medium (N+1 Database Queries: `QuizLearningServiceImpl.buildResultRes` gọi `attemptAnswerRepository.findByAttemptId(attempt.getId())` rồi đọc `aa.getQuestion()` và `aa.getAnswer()` — vốn là `@ManyToOne(fetch = FetchType.LAZY)` — bên trong vòng lặp stream, phát sinh tới $2N$ truy vấn SQL bổ sung khi xây dựng kết quả bài kiểm tra)
+- **Thành phần ảnh hưởng:**
+  - [`QuizAttemptAnswerRepository.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_quiz/repository/QuizAttemptAnswerRepository.java), [`QuizLearningServiceImpl.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/main/java/com/japaneselearning/module_quiz/service/QuizLearningServiceImpl.java)
+  - [`QuizResultQueryCountIT.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_quiz/service/QuizResultQueryCountIT.java), [`QuizLearningServiceImplTest.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_quiz/service/QuizLearningServiceImplTest.java), [`QuizLearningWorkflowIT.java`](file:///home/glitchtran/CODETHU/IT/ITWork/b2c_120626_JapaneseLearningWeb/backend/src/test/java/com/japaneselearning/module_quiz/controller/QuizLearningWorkflowIT.java)
+
+**Cách fix:**
+1. Thêm `findByAttemptIdWithDetails(Long attemptId)` dùng `JOIN FETCH aa.question q` và `LEFT JOIN FETCH aa.answer a` kèm `ORDER BY aa.id ASC` vào `QuizAttemptAnswerRepository`.
+2. Chuyển `buildResultRes` sang dùng `findByAttemptIdWithDetails` và xóa `correctAnswerMap` không sử dụng.
+3. Bổ sung `QuizResultQueryCountIT` chạy với `spring.jpa.open-in-view=false`, `hibernate.generate_statistics=true`, và `spring.task.scheduling.enabled=false` chứng minh số câu SQL bằng nhau giữa attempt 2 câu và 20 câu -> **43/43 PASS**.

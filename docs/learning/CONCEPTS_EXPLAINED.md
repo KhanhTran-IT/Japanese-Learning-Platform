@@ -12675,3 +12675,18 @@ Khi tầng cache (Redis) gặp sự cố, fallback về DB là chưa đủ nếu
 Ngay cả khi đã gộp các truy vấn dữ liệu con bằng batch query (`IN (:quizIds)`), một endpoint vẫn có thể dính N+1 nếu tái sử dụng helper phân quyền đơn lẻ (`validateQuizAccess(quiz)`) bên trong vòng lặp:
 1. **Verify-Once, Filter-In-Memory**: Trong `getLessonQuizzes(lessonId)`, thông tin người dùng hiện tại, trạng thái `PUBLISHED` của lesson/section/course, và quyền ghi danh vào course của lesson đều là bất biến trong phạm vi một request. Kiểm tra chúng **một lần duy nhất** ở đầu hàm rồi lọc danh sách quiz bằng dữ liệu đã có trong bộ nhớ giúp độ phức tạp DB giữ ở mức hằng số $O(1)$ bất kể bài học có 2 hay 200 quiz.
 2. **Per-Request Memoization cho ngoại lệ hiếm gặp**: Nếu một entity con có thể tham chiếu khóa học khác cha (`quiz.getCourse() != lesson.getCourse()`), lưu kết quả vào `Map<Long, Boolean>` cục bộ theo request vừa giữ đúng ngữ nghĩa phân quyền vừa tránh lặp lại truy vấn.
+
+
+---
+
+## 288. Eliminating Lazy `@ManyToOne` N+1 with `JOIN FETCH` & `LEFT JOIN FETCH` 🟢
+
+### Khái niệm là gì?
+
+Khi một entity chi tiết (`QuizAttemptAnswer`) có các quan hệ `@ManyToOne(fetch = FetchType.LAZY)` (`question` bắt buộc và `answer` tùy chọn):
+1. **Dùng `JOIN FETCH` cho quan hệ bắt buộc và `LEFT JOIN FETCH` cho quan hệ nullable**:
+   - `JOIN FETCH aa.question q` nạp toàn bộ `Question` trong cùng truy vấn.
+   - `LEFT JOIN FETCH aa.answer a` nạp `Answer` đã chọn nếu có, đồng thời không làm rơi các dòng `FILL_BLANK`/`TEXT` có `answer_id IS NULL`.
+2. **Đo số SQL thực tế với `spring.jpa.open-in-view=false` và `hibernate.generate_statistics=true`**:
+   - Tắt `open-in-view` giúp phát hiện sớm lỗi `LazyInitializationException` nếu thiếu fetch ngoài transaction.
+   - Khi dùng `SessionFactory.getStatistics().getPrepareStatementCount()` trong integration test, cần tắt background `@Scheduled` jobs (`spring.task.scheduling.enabled=false`) để các thread nền (như poll `audit_outbox`) không làm nhiễu bộ đếm câu lệnh SQL toàn cục.
